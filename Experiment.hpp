@@ -22,7 +22,6 @@ struct ExperimentResult {
     bool ok = false;
     std::string message;
     PlantModel model;
-    double hoverThrottle = 0.0;
 };
 
 class Experiment {
@@ -32,7 +31,6 @@ public:
     virtual ExperimentResult run(ExperimentContext& context) = 0;
 };
 
-bool loadBaselineModel(const std::string& path, PlantModel& model, ControllerStick& hoverStick);
 void saveDraftModel(const PlantModel& model, const std::string& sessionDir, const std::string& activePath, bool promote);
 
 // Neutral sticks for a few seconds so the operator can arm / settle UI (same idea as task reset).

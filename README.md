@@ -26,7 +26,9 @@ Start `vision` and the virtual controller first. Run from `D:\projects\bpla`: se
 
 The drone starts at rest on the ground. A visual vertical channel turns point tracks into a hypothesis of height (px) and vertical speed (px/s) in that flight's own scale. Each sample carries support, quality and validity reasons. A missing sample stays invalid and is never stored as zero.
 
-The scale locks once a track has moved down by at least 1 px. The same `stepUs` (0.2 s) is the stick hold and the speed-slope window. The sweep raises throttle by 80 per step until a valid climb (`liftoffThrottle`), dumps 150 below it, then cuts until a valid descent (`stopClimbThrottle`).
+The scale locks once a track has moved down by at least `motionThresholdPx` (1 px), the threshold of visible vertical motion: a smaller common shift of the point cloud is treated as noise, and heights below it are not trusted. Vertical speed is the slope of visual height over the last `speedWindowUs` (0.2 s), in px/s of the point cloud. Both are measurement parameters, not drone properties, and both add to the detection delay that biases `liftoffThrottle` upward.
+
+The current sweep holds each throttle for `settleUs` (0.2 s, a separate constant of the experiment) and raises it by 80 per step until a valid climb (`liftoffThrottle`), dumps 150 below it, then cuts until a valid descent (`stopClimbThrottle`). S4 replaces this linear sweep with coarse-to-fine passes and bisection (ROADMAP, M1).
 
 ### 2. `hover_trim`
 
@@ -36,7 +38,17 @@ The drone holds 1 s at \(u_{lift}\), then coasts at \(u_{eq}\) until the speed c
 u = u_{eq} - \frac{k_h}{k_u}(h - h_{ref}) - \frac{k_v}{k_u} v
 \]
 
-Staying inside \(\pm 0.5\,\mathrm{px}\) accepts \(k_h\). Motion both above and below \(h_{ref}\) means decrease \(k_h\). Never rising above \(h_{ref}\) means increase it. Run the test again after each change.
+Staying inside \(\pm 0.5\,\mathrm{px}\) (half of `motionThresholdPx`) accepts \(k_h\). Motion both above and below \(h_{ref}\) means decrease \(k_h\). Never rising above \(h_{ref}\) means increase it. Run the test again after each change.
+
+## Model file
+
+`plant\models\active.json` (schema 3) holds only what the experiments measured, plus the scales it is expressed in:
+
+- `basis`: flight mode, each stick's `min`/`max`/`neutral` in HID counts, the visual channel's `speedWindowUs` and `motionThresholdPx`;
+- `sticks`: `liftoffThrottle` (\(u_{lift}\)) and `stopClimbThrottle` (\(u_{eq}\)), written by `throttle_step`;
+- `vertical`: `kU`, `kV` (set by hand from `61766524357` so far) and `kH`, written by `hover_trim`.
+
+How each value was checked (status, hold span, heights) stays in the session's `experiment.json`. A successful run also replaces `active.json`; an incomplete one writes only the session's `model.json`.
 
 ## Worked example: session `61766524357`
 

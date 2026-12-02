@@ -57,8 +57,7 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
     session.open(context.sessionId, context.sessionsRoot, "throttle_step");
 
     PlantModel prior;
-    ControllerStick priorStick;
-    const bool havePrior = loadBaselineModel(context.activeModelPath, prior, priorStick);
+    const bool havePrior = prior.load(context.activeModelPath);
 
     enum class Phase { Raise, Cut };
     Phase phase = Phase::Raise;
@@ -70,7 +69,8 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
     uint64_t lastStepUs = 0;
     uint64_t lastLogUs = 0;
     uint32_t pointFrames = 0;
-    const uint64_t settleUs = kStepUs;
+    // Each throttle value is held this long before the next step (the sweep, not the speed window).
+    const uint64_t settleUs = 200000;
     const uint64_t logEveryUs = 500000;
 
     VisualVerticalChannel channel;
@@ -155,7 +155,6 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
             } else if (phase == Phase::Cut && cleanSpeed && report->visualVerticalSpeedPxPerSecond < 0.0) {
                 stopClimbThr = throttle;
                 result.ok = true;
-                result.hoverThrottle = stopClimbThr;
                 closedPhase = true;
                 std::printf(
                     "throttle_step: STOP_CLIMB thr=%u (liftoff was %u) height=%.2f speed=%.2f px/s\n",
@@ -243,13 +242,6 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
         result.message = "interrupted";
     }
 
-    ControllerStick baseline;
-    baseline.throttle = static_cast<uint16_t>(std::lround(
-        result.ok ? stopClimbThr : (liftoffThr > 0 ? liftoffThr : throttle)));
-    baseline.yaw = kAxisCenter;
-    baseline.pitch = kAxisCenter;
-    baseline.roll = kAxisCenter;
-    session.setBaseline(baseline);
     session.close();
 
     writeExperimentJson(
@@ -259,27 +251,14 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
         channel.passport().normalizationVersion,
         result.ok ? "OK" : "INCOMPLETE");
 
-    const double baselineValues[4] = {
-        static_cast<double>(baseline.throttle),
-        static_cast<double>(kAxisCenter),
-        static_cast<double>(kAxisCenter),
-        static_cast<double>(kAxisCenter)};
-    result.model.setBaseline(baselineValues);
-    result.model.setReason(result.ok ? "baseline_liftoff_and_stop_climb" : "throttle_step_incomplete");
     if (havePrior) {
         result.model.setVertical(prior.vertical());
     }
     if (result.ok) {
         StickCalibration sticks;
         sticks.liftoffThrottle = liftoffThr;
-        sticks.coarseOnsetThrottle = liftoffThr;
         sticks.stopClimbThrottle = stopClimbThr;
-        sticks.hoverThrottle = stopClimbThr;
-        sticks.present = true;
-        sticks.hoverMeasured = true;
         result.model.setSticks(sticks);
-        result.model.setBaselineThrottle(stopClimbThr);
-        result.hoverThrottle = stopClimbThr;
     }
     saveDraftModel(result.model, session.directory(), context.activeModelPath, result.ok);
     if (result.message.empty()) {

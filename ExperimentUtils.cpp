@@ -5,26 +5,6 @@
 
 #include <windows.h>
 
-bool loadBaselineModel(const std::string& path, PlantModel& model, ControllerStick& hoverStick) {
-    if (!model.load(path)) {
-        return false;
-    }
-    double throttle = model.baseline()[0];
-    if (model.sticks().present) {
-        if (model.sticks().hoverMeasured && model.sticks().hoverThrottle > 0.0) {
-            throttle = model.sticks().hoverThrottle;
-        } else if (model.sticks().liftoffThrottle > 0.0) {
-            throttle = model.sticks().liftoffThrottle;
-        }
-    }
-    hoverStick.throttle = static_cast<uint16_t>(throttle);
-    hoverStick.yaw = static_cast<uint16_t>(model.baseline()[1]);
-    hoverStick.pitch = static_cast<uint16_t>(model.baseline()[2]);
-    hoverStick.roll = static_cast<uint16_t>(model.baseline()[3]);
-    hoverStick.flightMode = kFlightModeAngle;
-    return true;
-}
-
 void saveDraftModel(
     const PlantModel& model,
     const std::string& sessionDir,

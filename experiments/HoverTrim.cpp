@@ -198,8 +198,7 @@ const char* HoverTrimExperiment::name() const {
 ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
     ExperimentResult result;
     PlantModel prior;
-    ControllerStick stick;
-    if (!loadBaselineModel(context.activeModelPath, prior, stick)) {
+    if (!prior.load(context.activeModelPath)) {
         result.message = "active model required; run throttle_step first";
         return result;
     }
@@ -281,12 +280,8 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
         result.message = why;
         phase = Phase::Done;
         if (ok) {
-            result.hoverThrottle = uEq;
             VerticalDynamics vertical = seeded;
             vertical.kH = kH;
-            vertical.spanPx = spanPx;
-            vertical.kHMeasured = true;
-            vertical.present = true;
             result.model = prior;
             result.model.setVertical(vertical);
             std::printf(
@@ -538,12 +533,6 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
         result.message = "did not lock a height";
     }
 
-    ControllerStick baseline = stick;
-    baseline.throttle = static_cast<uint16_t>(std::lround(uEq));
-    baseline.yaw = kAxisCenter;
-    baseline.pitch = kAxisCenter;
-    baseline.roll = kAxisCenter;
-    context.session.setBaseline(baseline);
     context.session.close();
 
     writeExperimentJson(
