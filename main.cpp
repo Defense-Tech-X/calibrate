@@ -1,8 +1,9 @@
 #include "Experiment.hpp"
-#include "Runtime.hpp"
+#include "Plant.hpp"
 #include "experiments/HoverTrim.hpp"
 #include "experiments/ThrottleStep.hpp"
-#include "identify/PlantModel.hpp"
+#include "io/Clock.hpp"
+#include "model/PlantModel.hpp"
 
 #include <cstdio>
 #include <exception>
@@ -19,7 +20,7 @@ void printUsage() {
         "Usage: calibrate <experiment>\n"
         "Vertical channel (run in order):\n"
         "  throttle_step  1) visual height/speed channel -> liftoff + stopClimb\n"
-        "  hover_trim     2) test active-model k_h for 5s at the locked apex\n");
+        "  hover_trim     2) test active-model k_h for 5s at the acquired apex\n");
 }
 
 std::unique_ptr<Experiment> makeExperiment(const std::string& name) {
@@ -42,41 +43,35 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::string name = argv[1];
-    const std::string activePath = PlantModel::defaultActivePath();
-
     auto experiment = makeExperiment(name);
     if (!experiment) {
         printUsage();
         return 1;
     }
 
-    SafeRuntime runtime;
+    const std::string activePath = PlantModel::defaultActivePath();
+    PlantModel model;
+    model.load(activePath);
+
+    Plant plant(model);
     SessionLog session;
     try {
         std::printf("calibrate: opening vision points, observation, HID feeder...\n");
         std::fflush(stdout);
-        runtime.setupVisionAndController();
+        plant.open();
         std::printf("calibrate: channels ready, starting %s (Ctrl+C parks throttle and stops)\n", name.c_str());
         std::fflush(stdout);
-        ExperimentContext context{
-            runtime,
-            session,
-            qpcNowUs(),
-            kSessionsRoot,
-            activePath };
+        ExperimentContext context{ plant, session, qpcNowUs(), kSessionsRoot, activePath };
         const ExperimentResult result = experiment->run(context);
-        if (runtime.stopped()) {
-            std::printf("%s: interrupted (%s)\n", experiment->name(), result.message.c_str());
-        } else {
-            std::printf("%s: %s\n", experiment->name(), result.message.c_str());
-        }
+        std::printf("%s: %s\n", experiment->name(), result.message.c_str());
         std::fflush(stdout);
-        runtime.shutdown();
+        plant.close();
         return result.ok ? 0 : 2;
     } catch (const std::exception& ex) {
         std::fprintf(stderr, "%s\n", ex.what());
         std::fflush(stderr);
-        runtime.shutdown();
+        session.close();
+        plant.close();
         return 1;
     }
 }

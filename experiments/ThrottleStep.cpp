@@ -1,24 +1,95 @@
 #include "experiments/ThrottleStep.hpp"
 
-#include "Experiment.hpp"
-#include "Runtime.hpp"
-#include "identify/StickCalibration.hpp"
-#include "motion/VisualVertical.hpp"
+#include "flight/FlightRunner.hpp"
+#include "phases/Grounded.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
 
 namespace {
 
+inline constexpr uint16_t kThrottleStep = 80;
+// Each throttle value is held this long before the next step (the sweep, not the speed window).
+inline constexpr uint64_t kSettleUs = 200000;
 // After a valid climb the throttle drops this far below the liftoff stick before the cut sweep.
 inline constexpr int kDumpBelowLiftoff = 150;
 
-uint16_t dumpThrottle(uint16_t liftoff) {
-    return static_cast<uint16_t>(std::max(0, static_cast<int>(liftoff) - kDumpBelowLiftoff));
-}
+// Raise from 0 until a clean climb (liftoff), dump below it, cut until a clean descent (stop climb).
+class ThrottleSweep : public Phase {
+public:
+    const char* name() const override { return "sweep"; }
+
+    PhaseStatus tick(const PlantState& state, PlantCommand& command) override {
+        if (lastStepUs_ == 0) {
+            lastStepUs_ = state.nowUs;
+        }
+        command.vertical.mode = VerticalCommand::Mode::Throttle;
+        const PhaseStatus status = sweep(state);
+        command.vertical.throttle = throttle_;
+        return status;
+    }
+
+    uint16_t liftoffThrottle() const { return liftoff_; }
+    uint16_t stopClimbThrottle() const { return stopClimb_; }
+
+private:
+    PhaseStatus sweep(const PlantState& state) {
+        const VisualChannelReport* report = state.verticalUpdated ? state.vertical : nullptr;
+        const bool cleanSpeed = report != nullptr && report->speedValid && !report->zeroMotion;
+        const double speed = cleanSpeed ? report->visualVerticalSpeedPxPerSecond : 0.0;
+
+        if (!cutting_ && cleanSpeed && speed > 0.0) {
+            liftoff_ = throttle_;
+            throttle_ = static_cast<uint16_t>(std::max(0, static_cast<int>(liftoff_) - kDumpBelowLiftoff));
+            cutting_ = true;
+            lastStepUs_ = state.nowUs;
+            std::printf(
+                "sweep: LIFTOFF thr=%u -> dump %u; height=%.2f speed=%.2f px/s\n",
+                liftoff_,
+                throttle_,
+                report->visualHeightPx,
+                speed);
+            std::fflush(stdout);
+            return PhaseStatus::Running;
+        }
+        if (cutting_ && cleanSpeed && speed < 0.0) {
+            stopClimb_ = throttle_;
+            std::printf(
+                "sweep: STOP_CLIMB thr=%u (liftoff was %u) height=%.2f speed=%.2f px/s\n",
+                stopClimb_,
+                liftoff_,
+                report->visualHeightPx,
+                speed);
+            std::fflush(stdout);
+            return PhaseStatus::Done;
+        }
+        if (state.nowUs - lastStepUs_ < kSettleUs) {
+            return PhaseStatus::Running;
+        }
+        lastStepUs_ = state.nowUs;
+        if (!cutting_) {
+            const uint32_t next = static_cast<uint32_t>(throttle_) + kThrottleStep;
+            if (next > kAxisMax) {
+                return fail("max throttle without liftoff");
+            }
+            throttle_ = static_cast<uint16_t>(next);
+        } else {
+            if (throttle_ <= kThrottleStep) {
+                return fail("thr=0 without descent");
+            }
+            throttle_ = static_cast<uint16_t>(throttle_ - kThrottleStep);
+        }
+        return PhaseStatus::Running;
+    }
+
+    bool cutting_ = false;
+    uint16_t throttle_ = 0;
+    uint16_t liftoff_ = 0;
+    uint16_t stopClimb_ = 0;
+    uint64_t lastStepUs_ = 0;
+};
 
 void writeExperimentJson(
     const std::string& path,
@@ -36,10 +107,6 @@ void writeExperimentJson(
         << "  \"normalizationVersion\": " << normalizationVersion << "\n}\n";
 }
 
-const char* phaseName(bool cutting) {
-    return cutting ? "cut" : "raise";
-}
-
 } // namespace
 
 const char* ThrottleStepExperiment::name() const {
@@ -47,233 +114,46 @@ const char* ThrottleStepExperiment::name() const {
 }
 
 ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
-    ExperimentResult result;
-    if (!runResetPhase(context)) {
-        result.message = "interrupted during reset";
-        return result;
-    }
-
-    SessionLog& session = context.session;
-    session.open(context.sessionId, context.sessionsRoot, "throttle_step");
-
-    PlantModel prior;
-    const bool havePrior = prior.load(context.activeModelPath);
-
-    enum class Phase { Raise, Cut };
-    Phase phase = Phase::Raise;
-
-    const uint16_t thrStep = 80;
-    uint16_t throttle = 0;
-    uint16_t liftoffThr = 0;
-    uint16_t stopClimbThr = 0;
-    uint64_t lastStepUs = 0;
-    uint64_t lastLogUs = 0;
-    uint32_t pointFrames = 0;
-    // Each throttle value is held this long before the next step (the sweep, not the speed window).
-    const uint64_t settleUs = 200000;
-    const uint64_t logEveryUs = 500000;
-
-    VisualVerticalChannel channel;
-    int passportVersion = -1;
-    size_t passportPoints = 0;
-    const std::string channelPath = session.directory() + "/visual_channel.jsonl";
-    const std::string passportPath = session.directory() + "/visual_scale.json";
-    std::ofstream channelLog(channelPath, std::ios::binary);
-    auto writePassport = [&]() {
-        std::ofstream passport(passportPath, std::ios::binary);
-        if (passport) {
-            passport << channel.passportJson();
-        }
-    };
-
+    Plant& plant = context.plant;
+    openSession(context, name());
     std::printf(
-        "throttle_step: visual vertical channel; step %u / %.1fs\n"
-        "throttle_step: valid climb hypothesis -> liftoff; dump; valid descent hypothesis -> stopClimb\n"
-        "throttle_step: session=%s\n",
-        thrStep,
-        settleUs / 1.0e6,
-        session.directory().c_str());
+        "throttle_step: step %u / %.1fs; clean climb -> liftoff; dump %d; clean descent -> stopClimb\n",
+        kThrottleStep,
+        kSettleUs / 1.0e6,
+        kDumpBelowLiftoff);
     std::fflush(stdout);
 
-    auto tick = [&](uint64_t nowUs,
-                    const ControllerStick& current,
-                    const PointCloud* cloud,
-                    const PointShift*,
-                    const ObservationSample*,
-                    bool) -> bool {
-        if (context.runtime.stopped()) {
-            result.message = "interrupted";
-            return false;
-        }
-        if (lastStepUs == 0) {
-            lastStepUs = nowUs;
-        }
+    Grounded grounded(plant);
+    ThrottleSweep sweep;
+    std::vector<Phase*> phases = grounded.phases();
+    phases.push_back(&sweep);
 
-        ControllerStick command = current;
-        command.yaw = kAxisCenter;
-        command.pitch = kAxisCenter;
-        command.roll = kAxisCenter;
-        command.flightMode = kFlightModeAngle;
+    const std::string sessionDir = context.session.directory();
+    VerticalChannelLog channelLog(sessionDir);
+    const FlightOutcome outcome = runFlight(plant, phases, channelLog);
+    context.session.close();
 
-        bool closedPhase = false;
-        const VisualChannelReport* report = nullptr;
-        if (cloud != nullptr && !cloud->points.empty()) {
-            VisualFrameInput input;
-            input.flightId = context.sessionId;
-            input.sequence = cloud->sequence;
-            input.timestampUs = cloud->captureTimestampUs;
-            input.throttle = throttle;
-            input.points = &cloud->points;
-            channel.observe(input);
-            report = &channel.latest();
-            ++pointFrames;
-            if (channelLog) {
-                channelLog << channel.reportJson() << "\n";
-                channelLog.flush();
-            }
-            if (channel.passport().normalizationVersion != passportVersion ||
-                channel.passport().pointIds.size() != passportPoints) {
-                passportVersion = channel.passport().normalizationVersion;
-                passportPoints = channel.passport().pointIds.size();
-                writePassport();
-            }
-
-            const bool cleanSpeed = report->speedValid && !report->zeroMotion;
-            if (phase == Phase::Raise && cleanSpeed && report->visualVerticalSpeedPxPerSecond > 0.0) {
-                liftoffThr = throttle;
-                throttle = dumpThrottle(liftoffThr);
-                phase = Phase::Cut;
-                lastStepUs = nowUs;
-                closedPhase = true;
-                std::printf(
-                    "throttle_step: LIFTOFF thr=%u -> dump %u; height=%.2f speed=%.2f px/s\n",
-                    liftoffThr,
-                    throttle,
-                    report->visualHeightPx,
-                    report->visualVerticalSpeedPxPerSecond);
-                std::fflush(stdout);
-            } else if (phase == Phase::Cut && cleanSpeed && report->visualVerticalSpeedPxPerSecond < 0.0) {
-                stopClimbThr = throttle;
-                result.ok = true;
-                closedPhase = true;
-                std::printf(
-                    "throttle_step: STOP_CLIMB thr=%u (liftoff was %u) height=%.2f speed=%.2f px/s\n",
-                    stopClimbThr,
-                    liftoffThr,
-                    report->visualHeightPx,
-                    report->visualVerticalSpeedPxPerSecond);
-                std::fflush(stdout);
-            }
-        }
-
-        bool stepped = false;
-        if (!closedPhase && phase == Phase::Raise && result.message.empty()) {
-            if (nowUs - lastStepUs >= settleUs) {
-                const uint32_t next = static_cast<uint32_t>(throttle) + thrStep;
-                if (next > kAxisMax) {
-                    result.message = "max throttle without liftoff";
-                    return false;
-                }
-                throttle = static_cast<uint16_t>(next);
-                lastStepUs = nowUs;
-                stepped = true;
-            }
-        } else if (!closedPhase && phase == Phase::Cut && result.message.empty()) {
-            if (nowUs - lastStepUs >= settleUs) {
-                if (throttle <= thrStep) {
-                    result.message = "thr=0 without descent";
-                    return false;
-                }
-                throttle = static_cast<uint16_t>(throttle - thrStep);
-                lastStepUs = nowUs;
-                stepped = true;
-            }
-        }
-
-        if (result.ok) {
-            return false;
-        }
-
-        command.throttle = throttle;
-        if (command.throttle != current.throttle || command.roll != current.roll ||
-            command.pitch != current.pitch || command.yaw != current.yaw) {
-            context.runtime.writeStick(command);
-        }
-
-        if (lastLogUs == 0 || nowUs - lastLogUs >= logEveryUs || stepped || closedPhase) {
-            lastLogUs = nowUs;
-            if (pointFrames > 0) {
-                const VisualChannelReport& shown = channel.latest();
-                std::printf("throttle_step: stage=%s thr=%u ", phaseName(phase == Phase::Cut), throttle);
-                if (shown.heightValid) {
-                    std::printf("height=%.2f ", shown.visualHeightPx);
-                } else {
-                    std::printf("height=%s ", visualInvalidReasonName(shown.heightReason));
-                }
-                if (shown.speedValid) {
-                    std::printf("speed=%.2f ", shown.visualVerticalSpeedPxPerSecond);
-                } else {
-                    std::printf("speed=%s ", visualInvalidReasonName(shown.speedReason));
-                }
-                std::printf(
-                    "quality=%.2f points=%u frames=%u%s%s%s\n",
-                    shown.quality,
-                    shown.heightPointsUsed,
-                    shown.speedFramesUsed,
-                    shown.zeroMotion ? " zero" : "",
-                    shown.rotationOrExtraneousMotion ? " rotation" : "",
-                    stepped ? " [step]" : "");
-            } else {
-                std::printf(
-                    "throttle_step: stage=%s thr=%u waiting for points%s\n",
-                    phaseName(phase == Phase::Cut),
-                    throttle,
-                    stepped ? " [step]" : "");
-            }
-            std::fflush(stdout);
-        }
-        return true;
-    };
-
-    context.runtime.runLoop(tick, &session, "throttle_step", context.sessionId);
-    writePassport();
-
-    if (context.runtime.stopped() && result.message.empty()) {
-        result.message = "interrupted";
-    }
-
-    session.close();
-
+    ExperimentResult result;
+    result.ok = outcome.completed();
+    const int scaleVersion = plant.verticalChannel().passport().normalizationVersion;
     writeExperimentJson(
-        session.directory() + "/experiment.json",
-        liftoffThr,
-        stopClimbThr,
-        channel.passport().normalizationVersion,
+        sessionDir + "/experiment.json",
+        sweep.liftoffThrottle(),
+        sweep.stopClimbThrottle(),
+        scaleVersion,
         result.ok ? "OK" : "INCOMPLETE");
 
-    if (havePrior) {
-        result.model.setVertical(prior.vertical());
-    }
+    result.model.setVertical(plant.model().vertical());
     if (result.ok) {
         StickCalibration sticks;
-        sticks.liftoffThrottle = liftoffThr;
-        sticks.stopClimbThrottle = stopClimbThr;
+        sticks.liftoffThrottle = sweep.liftoffThrottle();
+        sticks.stopClimbThrottle = sweep.stopClimbThrottle();
         result.model.setSticks(sticks);
     }
-    saveDraftModel(result.model, session.directory(), context.activeModelPath, result.ok);
-    if (result.message.empty()) {
-        result.message = result.ok
-            ? ("liftoff=" + std::to_string(liftoffThr) + " stopClimb=" + std::to_string(stopClimbThr))
-            : "did not converge";
-    }
-    std::printf(
-        "throttle_step: done ok=%u liftoff=%u stopClimb=%u points=%u scale=%d session=%s\n",
-        result.ok ? 1u : 0u,
-        liftoffThr,
-        stopClimbThr,
-        pointFrames,
-        channel.passport().normalizationVersion,
-        session.directory().c_str());
-    std::fflush(stdout);
+    saveDraftModel(result.model, sessionDir, context.activeModelPath, result.ok);
+    result.message = result.ok
+        ? ("liftoff=" + std::to_string(sweep.liftoffThrottle()) +
+           " stopClimb=" + std::to_string(sweep.stopClimbThrottle()))
+        : (outcome.phase + ": " + outcome.message);
     return result;
 }

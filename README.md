@@ -15,12 +15,28 @@ Binary: `calibrate\out\debug\calibrate.exe`
 
 ## Run (VelociDrone)
 
-Start `vision` and the virtual controller first. Run from `D:\projects\bpla`: sessions are written to `sessions\<id>` and the model to `plant\models\active.json`. Each experiment starts with a **reset** (~3 s, throttle 0, sticks centered) so you can arm the sim. Ctrl+C parks the throttle and stops.
+Start VelociDrone, then the stand: it starts `vision-host` and `vision-client` when they are not running, waits for their IPC counters to grow and checks the virtual controller (`-WithObserver` also starts `observer`).
+
+```powershell
+.\calibrate\scripts\stand.ps1
+```
+
+Run from `D:\projects\bpla`: sessions are written to `sessions\<id>` and the model to `plant\models\active.json`. Ctrl+C parks the throttle and stops.
 
 ```powershell
 .\calibrate\out\debug\calibrate.exe throttle_step
 .\calibrate\out\debug\calibrate.exe hover_trim
 ```
+
+## Flights are built from phases
+
+```
+flight/       Phase, runFlight (phases in order, one tick handed over on finish), VerticalChannelLog
+phases/       NeutralHold, TrackReset, VerifyStill, Grounded (the three in order), AcquireHover
+experiments/  each experiment = shared phases + its own measuring phase
+```
+
+Every experiment starts **grounded**: 3 s of throttle 0 and centered sticks (arm the craft), a vision track reset on the resting drone, then at least 1 s of a still point cloud.
 
 ### 1. `throttle_step`
 
@@ -32,7 +48,7 @@ The current sweep holds each throttle for `settleUs` (0.2 s, a separate constant
 
 ### 2. `hover_trim`
 
-The drone holds 1 s at \(u_{lift}\), then coasts at \(u_{eq}\) until the speed crosses zero. That apex is \(h_{ref}\). It then holds for 5 s with the active model's \(k_h\):
+After `grounded`, `AcquireHover` holds 1 s at \(u_{lift}\), then coasts at \(u_{eq}\) until the speed crosses zero. That apex is \(h_{ref}\). It then holds for 5 s with the active model's \(k_h\):
 
 \[
 u = u_{eq} - \frac{k_h}{k_u}(h - h_{ref}) - \frac{k_v}{k_u} v

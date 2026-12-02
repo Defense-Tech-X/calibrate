@@ -2,11 +2,9 @@
 
 #include "Experiment.hpp"
 
-// Step 1. Visual vertical channel for one calibration flight.
-// The channel reports a hypothesis of visual height (px) and vertical speed (px/s)
-// in this flight's scale, with quality, limits, and the time of that hypothesis.
-// A clean climb hypothesis records liftoffThrottle; a clean descent hypothesis
-// records stopClimbThrottle. Coefficient identification is a later change.
+// Step 1. From "grounded", sweep the throttle while the visual vertical channel reports
+// height (px) and vertical speed (px/s) in this flight's scale. A clean climb records
+// liftoffThrottle; a clean descent after the dump records stopClimbThrottle.
 class ThrottleStepExperiment : public Experiment {
 public:
     const char* name() const override;

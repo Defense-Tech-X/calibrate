@@ -1,17 +1,14 @@
 #pragma once
 
-#include "ControllerChannel.hpp"
-#include "ObservationChannel.hpp"
-#include "PointsReader.hpp"
-#include "Runtime.hpp"
-#include "SessionLog.hpp"
-#include "identify/PlantModel.hpp"
+#include "Plant.hpp"
+#include "io/SessionLog.hpp"
+#include "model/PlantModel.hpp"
 
 #include <cstdint>
 #include <string>
 
 struct ExperimentContext {
-    SafeRuntime& runtime;
+    Plant& plant;
     SessionLog& session;
     uint64_t sessionId = 0;
     std::string sessionsRoot;
@@ -31,9 +28,8 @@ public:
     virtual ExperimentResult run(ExperimentContext& context) = 0;
 };
 
-void saveDraftModel(const PlantModel& model, const std::string& sessionDir, const std::string& activePath, bool promote);
+// Opens sessions/<id> tagged with the experiment and routes the plant telemetry into it.
+void openSession(ExperimentContext& context, const char* experiment);
 
-// Neutral sticks for a few seconds so the operator can arm / settle UI (same idea as task reset).
-inline constexpr uint64_t kCalibrateResetHoldUs = 3000000;
-// Returns false if interrupted (Ctrl+C).
-bool runResetPhase(ExperimentContext& context, uint64_t holdUs = kCalibrateResetHoldUs);
+// Always writes the session's model.json; promote also replaces the active model.
+void saveDraftModel(const PlantModel& model, const std::string& sessionDir, const std::string& activePath, bool promote);

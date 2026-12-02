@@ -15,8 +15,10 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../plant ${CMAKE_CURRENT_BINARY_DIR
 
 add_executable(calibrate
     main.cpp
-    Runtime.cpp
-    ExperimentUtils.cpp
+    Experiment.cpp
+    flight/FlightRunner.cpp
+    flight/VerticalChannelLog.cpp
+    phases/AcquireHover.cpp
     experiments/ThrottleStep.cpp
     experiments/HoverTrim.cpp
 )
@@ -24,4 +26,4 @@ target_include_directories(calibrate PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../vision
 )
-target_link_libraries(calibrate PRIVATE plant winmm)
+target_link_libraries(calibrate PRIVATE plant)

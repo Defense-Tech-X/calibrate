@@ -1,32 +1,19 @@
 #include "experiments/HoverTrim.hpp"
 
-#include "Experiment.hpp"
-#include "Runtime.hpp"
-#include "common/IpcAtomics.hpp"
-#include "common/TrackReset.hpp"
-#include "identify/AltitudeCommand.hpp"
-#include "motion/VisualVertical.hpp"
+#include "flight/FlightRunner.hpp"
+#include "phases/AcquireHover.hpp"
+#include "phases/Grounded.hpp"
 
+#include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <string>
 
 namespace {
 
-// Climb at u_lift for this long after the channel height becomes valid,
-// then hold u_eq until vertical speed crosses zero. That inertial apex is h_ref.
-inline constexpr uint64_t kClimbHoldUs = 1000000;
-inline constexpr uint64_t kClimbLimitUs = 30000000;
-inline constexpr uint64_t kCoastLimitUs = 30000000;
-// One isolated probe of the active model's kH. After the apex lock, that kH
-// stays fixed for kProbeUs. Every sample in the +/- kBandPx band is a hold.
-// Samples on both sides of hRef are hunting. Never reaching hRef means the
-// value is too small. The run does not search another kH.
 inline constexpr uint64_t kProbeUs = 5000000;
 inline constexpr double kBandPx = 0.5;
-inline constexpr uint64_t kLogEveryUs = 500000;
 
 std::string formatNum(double value) {
     char buf[64];
@@ -34,159 +21,135 @@ std::string formatNum(double value) {
     return buf;
 }
 
-struct TrackResetWatch {
-    HANDLE mapping = nullptr;
-    TrackResetMapping* header = nullptr;
-    uint64_t ticket = 0;
-    bool armed = false;
+enum class KhVerdict { None, Accept, Increase, Decrease };
 
-    void close() {
-        if (header) {
-            UnmapViewOfFile(header);
-            header = nullptr;
+// Holds the acquired hRef with the plant's hold law for kProbeUs and judges the model's kH.
+class KhProbe : public Phase {
+public:
+    explicit KhProbe(const AcquireHover& hover) : hover_(hover) {}
+
+    const char* name() const override { return "kh_probe"; }
+
+    PhaseStatus tick(const PlantState& state, PlantCommand& command) override {
+        command.vertical.mode = VerticalCommand::Mode::HoldHeight;
+        command.vertical.hRefPx = hover_.hRefPx();
+        if (state.verticalUpdated && state.vertical->heightValid) {
+            note(state.vertical->visualHeightPx);
         }
-        if (mapping) {
-            CloseHandle(mapping);
-            mapping = nullptr;
+        if (!haveSample_ || elapsedUs(state) < kProbeUs) {
+            return PhaseStatus::Running;
         }
+        verdict_ = judge();
+        return PhaseStatus::Done;
     }
 
-    bool arm() {
-        mapping = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, kTrackResetMappingName);
-        if (!mapping) {
-            std::printf("hover_trim: vision track reset is not available; start vision-client\n");
-            std::fflush(stdout);
-            return false;
-        }
-        header = static_cast<TrackResetMapping*>(MapViewOfFile(
-            mapping,
-            FILE_MAP_ALL_ACCESS,
-            0,
-            0,
-            sizeof(TrackResetMapping)));
-        if (!header || header->magic != kTrackResetMagic || header->version != kTrackResetVersion) {
-            close();
-            std::printf("hover_trim: vision track reset mapping has the wrong schema\n");
-            std::fflush(stdout);
-            return false;
-        }
-        ticket = incrementU64(header->request);
-        armed = true;
-        std::printf("reset: vision track reset requested\n");
-        std::fflush(stdout);
-        return true;
+    KhVerdict verdict() const { return verdict_; }
+    double minHeightPx() const { return minH_; }
+    double maxHeightPx() const { return maxH_; }
+    double spanPx() const { return maxH_ - minH_; }
+
+private:
+    void note(double height) {
+        const double hRef = hover_.hRefPx();
+        aboveRef_ = aboveRef_ || height > hRef;
+        belowRef_ = belowRef_ || height < hRef;
+        inBandAll_ = inBandAll_ && std::fabs(height - hRef) <= kBandPx;
+        minH_ = haveSample_ ? std::min(minH_, height) : height;
+        maxH_ = haveSample_ ? std::max(maxH_, height) : height;
+        haveSample_ = true;
     }
 
-    bool applied() const {
-        return header != nullptr && loadU64(header->request) != 0 && loadU64(header->applied) == ticket;
+    KhVerdict judge() const {
+        if (inBandAll_) {
+            return KhVerdict::Accept;
+        }
+        if (aboveRef_ && belowRef_) {
+            return KhVerdict::Decrease;
+        }
+        return aboveRef_ ? KhVerdict::Decrease : KhVerdict::Increase;
     }
+
+    const AcquireHover& hover_;
+    bool haveSample_ = false;
+    bool aboveRef_ = false;
+    bool belowRef_ = false;
+    bool inBandAll_ = true;
+    double minH_ = 0.0;
+    double maxH_ = 0.0;
+    KhVerdict verdict_ = KhVerdict::None;
 };
 
-bool runNeutralPause(ExperimentContext& context) {
-    constexpr uint64_t kSignalAtUs = 2000000;
-    std::printf(
-        "reset: thr=0 sticks centered for %.1fs (arm craft / prepare UI)\n",
-        kCalibrateResetHoldUs / 1.0e6);
-    std::fflush(stdout);
-
-    TrackResetWatch watch;
-    uint64_t phaseStartUs = 0;
-    uint64_t lastLogUs = 0;
-    bool interrupted = false;
-    bool noted = false;
-    bool ready = false;
-
-    auto tick = [&](uint64_t nowUs,
-                    const ControllerStick&,
-                    const PointCloud*,
-                    const PointShift*,
-                    const ObservationSample*,
-                    bool) -> bool {
-        if (context.runtime.stopped()) {
-            interrupted = true;
-            return false;
-        }
-        if (phaseStartUs == 0) {
-            phaseStartUs = nowUs;
-        }
-        ControllerStick neutral;
-        context.runtime.writeStick(neutral);
-        const uint64_t elapsed = nowUs - phaseStartUs;
-        if (!watch.armed && elapsed >= kSignalAtUs) {
-            if (!watch.arm()) {
-                interrupted = true;
-                return false;
-            }
-        }
-        if (watch.armed && !noted && watch.applied()) {
-            noted = true;
-            std::printf("reset: vision track reset applied\n");
-            std::fflush(stdout);
-        }
-        if (lastLogUs == 0 || nowUs - lastLogUs >= 1000000) {
-            lastLogUs = nowUs;
-            const double left = kCalibrateResetHoldUs > elapsed
-                ? (kCalibrateResetHoldUs - elapsed) / 1.0e6
-                : 0.0;
-            std::printf("reset: holding neutral, %.1fs left\n", left);
-            std::fflush(stdout);
-        }
-        if (elapsed >= kCalibrateResetHoldUs && watch.applied()) {
-            ready = true;
-            return false;
-        }
-        if (elapsed >= kCalibrateResetHoldUs + kSignalAtUs && !watch.applied()) {
-            interrupted = true;
-            std::printf("hover_trim: vision track reset was not applied within 2s\n");
-            std::fflush(stdout);
-            return false;
-        }
-        return true;
-    };
-
-    context.runtime.runLoop(tick, nullptr, "reset", context.sessionId);
-    watch.close();
-    if (interrupted || context.runtime.stopped() || !ready) {
-        std::printf("reset: interrupted\n");
-        std::fflush(stdout);
-        return false;
+const char* verdictAdvice(KhVerdict verdict) {
+    switch (verdict) {
+    case KhVerdict::Accept:
+        return "stayed inside +-0.5 px of h_ref, this value is good";
+    case KhVerdict::Increase:
+        return "did not climb to h_ref, increase k_h and restart the test";
+    case KhVerdict::Decrease:
+        return "left the h_ref band upward or oscillated, decrease k_h and restart the test";
+    case KhVerdict::None:
+        break;
     }
-    std::printf("reset: done, starting experiment\n");
-    std::fflush(stdout);
-    return true;
+    return "no verdict";
 }
 
-void writeExperimentJson(
-    const std::string& path,
-    bool ok,
-    double uEq,
-    double uLift,
-    double kU,
-    double kV,
-    double kH,
-    bool kHWritten,
-    double hRefPx,
-    bool heightLocked,
-    double spanPx,
-    double hBelowPx,
-    double hAbovePx) {
+const char* verdictMessage(KhVerdict verdict) {
+    switch (verdict) {
+    case KhVerdict::Increase:
+        return "increase kH and restart";
+    case KhVerdict::Decrease:
+        return "decrease kH and restart";
+    case KhVerdict::Accept:
+    case KhVerdict::None:
+        break;
+    }
+    return "";
+}
+
+struct HoverTrimRecord {
+    bool ok = false;
+    double uEq = 0.0;
+    double uLift = 0.0;
+    VerticalDynamics vertical;
+    double hRefPx = 0.0;
+    bool heightLocked = false;
+    double spanPx = 0.0;
+    double hBelowPx = 0.0;
+    double hAbovePx = 0.0;
+};
+
+void writeExperimentJson(const std::string& path, const HoverTrimRecord& record) {
     std::ofstream out(path, std::ios::binary);
     if (!out) {
         return;
     }
     out << "{\n  \"experiment\": \"hover_trim\",\n  \"status\": \""
-        << (ok ? "OK" : "INCOMPLETE") << "\",\n  \"uEq\": " << formatNum(uEq)
-        << ",\n  \"uLift\": " << formatNum(uLift)
-        << ",\n  \"kU\": " << formatNum(kU)
-        << ",\n  \"kV\": " << formatNum(kV)
-        << ",\n  \"kH\": " << (kHWritten ? formatNum(kH) : "0")
-        << ",\n  \"kHMeasured\": " << (kHWritten ? "true" : "false")
-        << ",\n  \"hRefPx\": " << formatNum(hRefPx)
-        << ",\n  \"heightLocked\": " << (heightLocked ? "true" : "false")
-        << ",\n  \"spanPx\": " << formatNum(spanPx)
-        << ",\n  \"hBelowPx\": " << formatNum(hBelowPx)
-        << ",\n  \"hAbovePx\": " << formatNum(hAbovePx)
+        << (record.ok ? "OK" : "INCOMPLETE") << "\",\n  \"uEq\": " << formatNum(record.uEq)
+        << ",\n  \"uLift\": " << formatNum(record.uLift)
+        << ",\n  \"kU\": " << formatNum(record.vertical.kU)
+        << ",\n  \"kV\": " << formatNum(record.vertical.kV)
+        << ",\n  \"kH\": " << (record.ok ? formatNum(record.vertical.kH) : "0")
+        << ",\n  \"kHMeasured\": " << (record.ok ? "true" : "false")
+        << ",\n  \"hRefPx\": " << formatNum(record.hRefPx)
+        << ",\n  \"heightLocked\": " << (record.heightLocked ? "true" : "false")
+        << ",\n  \"spanPx\": " << formatNum(record.spanPx)
+        << ",\n  \"hBelowPx\": " << formatNum(record.hBelowPx)
+        << ",\n  \"hAbovePx\": " << formatNum(record.hAbovePx)
         << "\n}\n";
+}
+
+// Empty when the active model can drive this experiment.
+std::string missingCoefficients(const PlantModel& model) {
+    if (!(model.sticks().liftoffThrottle > 0.0) || !(model.sticks().stopClimbThrottle > 0.0)) {
+        return "liftoffThrottle + stopClimbThrottle required; run throttle_step first";
+    }
+    if (!(model.vertical().kU > 0.0) || !(model.vertical().kV > 0.0)) {
+        return "kU and kV required; vertical block missing on the active model";
+    }
+    if (!(model.vertical().kH > 0.0)) {
+        return "vertical.kH required on the active model";
+    }
+    return {};
 }
 
 } // namespace
@@ -196,373 +159,68 @@ const char* HoverTrimExperiment::name() const {
 }
 
 ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
+    Plant& plant = context.plant;
+    const PlantModel& prior = plant.model();
     ExperimentResult result;
-    PlantModel prior;
-    if (!prior.load(context.activeModelPath)) {
-        result.message = "active model required; run throttle_step first";
+    result.message = missingCoefficients(prior);
+    if (!result.message.empty()) {
         return result;
     }
 
-    const VerticalDynamics seeded = prior.vertical();
-    if (!(seeded.kU > 0.0) || !(seeded.kV > 0.0)) {
-        result.message = "kU and kV required; vertical block missing on the active model";
-        return result;
-    }
-    const StickCalibration sticks = prior.sticks();
-    if (!(sticks.liftoffThrottle > 0.0) || !(sticks.stopClimbThrottle > 0.0)) {
-        result.message = "liftoffThrottle + stopClimbThrottle required; run throttle_step first";
-        return result;
-    }
+    HoverTrimRecord record;
+    record.uLift = prior.sticks().liftoffThrottle;
+    record.uEq = prior.sticks().stopClimbThrottle;
+    record.vertical = prior.vertical();
 
-    const double uLift = sticks.liftoffThrottle;
-    const double uEq = sticks.stopClimbThrottle;
-    const double kU = seeded.kU;
-    const double kV = seeded.kV;
-    if (!(seeded.kH > 0.0)) {
-        result.message = "vertical.kH required on the active model";
-        return result;
-    }
-    const double kH = seeded.kH;
-    const uint16_t climbThrottle = static_cast<uint16_t>(std::lround(uLift));
-    const uint16_t eqThrottle = static_cast<uint16_t>(std::lround(uEq));
-
-    if (!runNeutralPause(context)) {
-        result.message = "interrupted during reset";
-        return result;
-    }
-
-    context.session.open(context.sessionId, context.sessionsRoot, "hover_trim");
-
-    enum class Phase { Climb, Coast, Hunt, Done };
-    Phase phase = Phase::Climb;
-
-    uint16_t throttle = climbThrottle;
-    bool aboveRef = false;
-    bool belowRef = false;
-    bool inBandAll = true;
-    bool haveProbeSample = false;
-    bool measureHave = false;
-    double measureMinH = 0.0;
-    double measureMaxH = 0.0;
-    double hRefPx = 0.0;
-    bool heightLocked = false;
-    uint64_t climbStartUs = 0;
-    uint64_t airborneUs = 0;
-    uint64_t coastStartUs = 0;
-    uint64_t huntStartUs = 0;
-    double spanPx = 0.0;
-    bool havePrevSpeed = false;
-    double prevSpeed = 0.0;
-    uint64_t lastLogUs = 0;
-    uint64_t lastSampleUs = 0;
-    uint64_t lastSampleSeq = 0;
-    bool haveSampleStamp = false;
-    double lastHeight = 0.0;
-    double lastSpeed = 0.0;
-    bool haveHeight = false;
-    bool haveSpeed = false;
-
-    VisualVerticalChannel channel;
-    int passportVersion = -1;
-    size_t passportPoints = 0;
-    const std::string channelPath = context.session.directory() + "/visual_channel.jsonl";
-    const std::string passportPath = context.session.directory() + "/visual_scale.json";
-    std::ofstream channelLog(channelPath, std::ios::binary);
-    auto writePassport = [&]() {
-        std::ofstream passport(passportPath, std::ios::binary);
-        if (passport) {
-            passport << channel.passportJson();
-        }
-    };
-
-    auto finish = [&](bool ok, const char* why) {
-        result.ok = ok;
-        result.message = why;
-        phase = Phase::Done;
-        if (ok) {
-            VerticalDynamics vertical = seeded;
-            vertical.kH = kH;
-            result.model = prior;
-            result.model.setVertical(vertical);
-            std::printf(
-                "hover_trim: OK kH=%s span=%s hBelow=%s hAbove=%s hRef=%s\n",
-                formatNum(kH).c_str(),
-                formatNum(spanPx).c_str(),
-                formatNum(measureMinH).c_str(),
-                formatNum(measureMaxH).c_str(),
-                formatNum(hRefPx).c_str());
-        } else {
-            std::printf("hover_trim: INCOMPLETE %s\n", why);
-        }
-        std::fflush(stdout);
-    };
-
+    openSession(context, name());
     std::printf(
-        "hover_trim: climb at uLift=%s for %.1fs after height is valid, "
-        "then uEq=%s until speed crosses 0; that apex is hRef\n"
-        "hover_trim: u = uEq - (kH/kU)*(h-hRef) - (kV/kU)*v; "
-        "kU=%s kV=%s one isolated kH=%s for %.0fs\n"
-        "hover_trim: session=%s\n",
-        formatNum(uLift).c_str(),
-        kClimbHoldUs / 1.0e6,
-        formatNum(uEq).c_str(),
-        formatNum(kU).c_str(),
-        formatNum(kV).c_str(),
-        formatNum(kH).c_str(),
-        kProbeUs / 1.0e6,
-        context.session.directory().c_str());
+        "hover_trim: u = uEq - (kH/kU)*(h-hRef) - (kV/kU)*v; uEq=%s kU=%s kV=%s one kH=%s for %.0fs\n",
+        formatNum(record.uEq).c_str(),
+        formatNum(record.vertical.kU).c_str(),
+        formatNum(record.vertical.kV).c_str(),
+        formatNum(record.vertical.kH).c_str(),
+        kProbeUs / 1.0e6);
     std::fflush(stdout);
 
-    auto tick = [&](uint64_t nowUs,
-                    const ControllerStick&,
-                    const PointCloud* cloud,
-                    const PointShift*,
-                    const ObservationSample*,
-                    bool) -> bool {
-        if (context.runtime.stopped()) {
-            finish(false, "interrupted");
-            return false;
-        }
-        if (climbStartUs == 0) {
-            climbStartUs = nowUs;
-        }
+    Grounded grounded(plant);
+    AcquireHover hover(
+        static_cast<uint16_t>(std::lround(record.uLift)),
+        static_cast<uint16_t>(std::lround(record.uEq)));
+    KhProbe probe(hover);
+    std::vector<Phase*> phases = grounded.phases();
+    phases.push_back(&hover);
+    phases.push_back(&probe);
 
-        bool newSample = false;
-        const VisualChannelReport* report = nullptr;
-        if (cloud != nullptr && !cloud->points.empty()) {
-            VisualFrameInput input;
-            input.flightId = context.sessionId;
-            input.sequence = cloud->sequence;
-            input.timestampUs = cloud->captureTimestampUs;
-            input.throttle = throttle;
-            input.points = &cloud->points;
-            channel.observe(input);
-            report = &channel.latest();
-            if (channelLog) {
-                channelLog << channel.reportJson() << "\n";
-                channelLog.flush();
-            }
-            if (channel.passport().normalizationVersion != passportVersion ||
-                channel.passport().pointIds.size() != passportPoints) {
-                passportVersion = channel.passport().normalizationVersion;
-                passportPoints = channel.passport().pointIds.size();
-                writePassport();
-            }
-            newSample = !haveSampleStamp ||
-                report->measurementTimestampUs != lastSampleUs ||
-                report->sequence != lastSampleSeq;
-            if (newSample) {
-                haveSampleStamp = true;
-                lastSampleUs = report->measurementTimestampUs;
-                lastSampleSeq = report->sequence;
-            }
-            if (report->heightValid) {
-                haveHeight = true;
-                lastHeight = report->visualHeightPx;
-            }
-            if (report->speedValid) {
-                haveSpeed = true;
-                lastSpeed = report->visualVerticalSpeedPxPerSecond;
-            }
-        }
-
-        if (phase == Phase::Climb) {
-            throttle = climbThrottle;
-            if (airborneUs == 0) {
-                if (newSample && report != nullptr && report->heightValid) {
-                    airborneUs = nowUs;
-                    std::printf(
-                        "hover_trim: climb height valid, hold uLift for %.1fs\n",
-                        kClimbHoldUs / 1.0e6);
-                    std::fflush(stdout);
-                } else if (nowUs - climbStartUs >= kClimbLimitUs) {
-                    finish(false, "climb did not start");
-                    return false;
-                }
-            } else if (nowUs - airborneUs >= kClimbHoldUs) {
-                throttle = eqThrottle;
-                phase = Phase::Coast;
-                coastStartUs = nowUs;
-                std::printf("hover_trim: coast at uEq=%u until speed crosses 0\n", eqThrottle);
-                std::fflush(stdout);
-            }
-        }
-
-        if (phase == Phase::Coast) {
-            throttle = eqThrottle;
-            const bool crossedZero = newSample && report != nullptr &&
-                report->heightValid && report->speedValid &&
-                havePrevSpeed && prevSpeed > 0.0 &&
-                report->visualVerticalSpeedPxPerSecond <= 0.0;
-            if (crossedZero) {
-                hRefPx = report->visualHeightPx;
-                heightLocked = true;
-                phase = Phase::Hunt;
-                huntStartUs = nowUs;
-                std::printf(
-                    "hover_trim: HEIGHT LOCK hRef=%s speed=%s thr=%u kH=%s\n",
-                    formatNum(hRefPx).c_str(),
-                    formatNum(report->visualVerticalSpeedPxPerSecond).c_str(),
-                    throttle,
-                    formatNum(kH).c_str());
-                std::fflush(stdout);
-            } else if (coastStartUs != 0 && nowUs - coastStartUs >= kCoastLimitUs) {
-                finish(false, "speed did not reach zero");
-                return false;
-            }
-        }
-
-        if (newSample && report != nullptr && report->speedValid) {
-            prevSpeed = report->visualVerticalSpeedPxPerSecond;
-            havePrevSpeed = true;
-        }
-
-        if (phase == Phase::Hunt) {
-            if (huntStartUs == 0) {
-                huntStartUs = nowUs;
-            }
-            if (newSample && report != nullptr && report->heightValid) {
-                const double height = report->visualHeightPx;
-                const double error = height - hRefPx;
-                haveProbeSample = true;
-                if (height > hRefPx) {
-                    aboveRef = true;
-                }
-                if (height < hRefPx) {
-                    belowRef = true;
-                }
-                if (std::fabs(error) > kBandPx) {
-                    inBandAll = false;
-                }
-                if (!measureHave) {
-                    measureHave = true;
-                    measureMinH = height;
-                    measureMaxH = height;
-                } else {
-                    if (height < measureMinH) {
-                        measureMinH = height;
-                    }
-                    if (height > measureMaxH) {
-                        measureMaxH = height;
-                    }
-                }
-                if (report->speedValid) {
-                    throttle = holdThrottle(
-                        uEq,
-                        kU,
-                        kV,
-                        kH,
-                        height,
-                        hRefPx,
-                        report->visualVerticalSpeedPxPerSecond);
-                }
-            }
-            if (haveProbeSample && nowUs - huntStartUs >= kProbeUs) {
-                spanPx = measureMaxH - measureMinH;
-                if (inBandAll) {
-                    std::printf(
-                        "hover_trim: kH=%s stayed inside +-0.5 px of h_ref, this value is good\n",
-                        formatNum(kH).c_str());
-                    std::fflush(stdout);
-                    finish(true, ("kH=" + formatNum(kH)).c_str());
-                } else if (aboveRef && belowRef) {
-                    std::printf(
-                        "hover_trim: kH=%s oscillated above and below h_ref, decrease k_h and restart the test\n",
-                        formatNum(kH).c_str());
-                    std::fflush(stdout);
-                    finish(false, "decrease kH and restart");
-                } else if (!aboveRef) {
-                    std::printf(
-                        "hover_trim: kH=%s did not climb to h_ref, increase k_h and restart the test\n",
-                        formatNum(kH).c_str());
-                    std::fflush(stdout);
-                    finish(false, "increase kH and restart");
-                } else {
-                    std::printf(
-                        "hover_trim: kH=%s climbed above the h_ref band, decrease k_h and restart the test\n",
-                        formatNum(kH).c_str());
-                    std::fflush(stdout);
-                    finish(false, "decrease kH and restart");
-                }
-                return false;
-            }
-        }
-
-
-
-        ControllerStick command;
-        command.throttle = throttle;
-        command.yaw = kAxisCenter;
-        command.pitch = kAxisCenter;
-        command.roll = kAxisCenter;
-        command.flightMode = kFlightModeAngle;
-        context.runtime.writeStick(command);
-
-        if (lastLogUs == 0 || nowUs - lastLogUs >= kLogEveryUs) {
-            lastLogUs = nowUs;
-            const char* phaseName = phase == Phase::Hunt
-                ? "hunt"
-                : (phase == Phase::Coast ? "coast" : "climb");
-            std::printf("hover_trim: phase=%s thr=%u kH=%s ", phaseName, throttle, formatNum(kH).c_str());
-            if (haveHeight) {
-                std::printf("height=%s ", formatNum(lastHeight).c_str());
-            } else {
-                std::printf("height=invalid ");
-            }
-            if (haveSpeed) {
-                std::printf("speed=%s ", formatNum(lastSpeed).c_str());
-            } else {
-                std::printf("speed=invalid ");
-            }
-            if (heightLocked) {
-                std::printf("err=%s", formatNum(lastHeight - hRefPx).c_str());
-            }
-            std::printf("\n");
-            std::fflush(stdout);
-        }
-        return phase != Phase::Done;
-    };
-
-    context.runtime.runLoop(tick, &context.session, "hover_trim", context.sessionId);
-    writePassport();
-
-    if (context.runtime.stopped() && result.message.empty()) {
-        result.message = "interrupted";
-    }
-    if (result.message.empty()) {
-        result.message = "did not lock a height";
-    }
-
+    const std::string sessionDir = context.session.directory();
+    VerticalChannelLog channelLog(sessionDir);
+    const FlightOutcome outcome = runFlight(plant, phases, channelLog);
     context.session.close();
 
-    writeExperimentJson(
-        context.session.directory() + "/experiment.json",
-        result.ok,
-        uEq,
-        uLift,
-        kU,
-        kV,
-        result.ok ? kH : 0.0,
-        result.ok,
-        hRefPx,
-        heightLocked,
-        result.ok ? spanPx : 0.0,
-        result.ok ? measureMinH : 0.0,
-        result.ok ? measureMaxH : 0.0);
+    record.ok = outcome.completed() && probe.verdict() == KhVerdict::Accept;
+    record.hRefPx = hover.hRefPx();
+    record.heightLocked = hover.locked();
+    if (record.ok) {
+        record.spanPx = probe.spanPx();
+        record.hBelowPx = probe.minHeightPx();
+        record.hAbovePx = probe.maxHeightPx();
+    }
+    writeExperimentJson(sessionDir + "/experiment.json", record);
 
-    if (result.ok) {
-        saveDraftModel(result.model, context.session.directory(), context.activeModelPath, true);
-    } else {
-        saveDraftModel(prior, context.session.directory(), context.activeModelPath, false);
+    if (outcome.completed()) {
+        std::printf("hover_trim: kH=%s %s\n", formatNum(record.vertical.kH).c_str(), verdictAdvice(probe.verdict()));
+        std::fflush(stdout);
     }
 
-    std::printf(
-        "hover_trim: done ok=%u kH=%s measured=%u hRef=%s span=%s\n",
-        result.ok ? 1u : 0u,
-        formatNum(result.ok ? kH : 0.0).c_str(),
-        result.ok ? 1u : 0u,
-        formatNum(hRefPx).c_str(),
-        formatNum(result.ok ? spanPx : 0.0).c_str());
-    std::fflush(stdout);
+    result.ok = record.ok;
+    result.model = prior;
+    saveDraftModel(result.model, sessionDir, context.activeModelPath, result.ok);
+    if (result.ok) {
+        result.message = "kH=" + formatNum(record.vertical.kH) + " span=" + formatNum(record.spanPx) +
+            " hRef=" + formatNum(record.hRefPx);
+    } else if (outcome.completed()) {
+        result.message = verdictMessage(probe.verdict());
+    } else {
+        result.message = outcome.phase + ": " + outcome.message;
+    }
     return result;
 }
