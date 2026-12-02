@@ -2,17 +2,23 @@
 
 #include "Experiment.hpp"
 #include "Runtime.hpp"
-#include "hold/AltitudeHold.hpp"
 #include "identify/StickCalibration.hpp"
-#include "identify/VisionMotionParams.hpp"
 #include "motion/VisualVertical.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
 
 namespace {
+
+// After a valid climb the throttle drops this far below the liftoff stick before the cut sweep.
+inline constexpr int kDumpBelowLiftoff = 150;
+
+uint16_t dumpThrottle(uint16_t liftoff) {
+    return static_cast<uint16_t>(std::max(0, static_cast<int>(liftoff) - kDumpBelowLiftoff));
+}
 
 void writeExperimentJson(
     const std::string& path,
@@ -50,14 +56,9 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
     SessionLog& session = context.session;
     session.open(context.sessionId, context.sessionsRoot, "throttle_step");
 
-    VisionMotionParams vision;
-    ArxModel prior;
+    PlantModel prior;
     ControllerStick priorStick;
     const bool havePrior = loadBaselineModel(context.activeModelPath, prior, priorStick);
-    if (havePrior) {
-        vision = prior.visionMotion();
-    }
-    vision.present = true;
 
     enum class Phase { Raise, Cut };
     Phase phase = Phase::Raise;
@@ -140,7 +141,7 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
             const bool cleanSpeed = report->speedValid && !report->zeroMotion;
             if (phase == Phase::Raise && cleanSpeed && report->visualVerticalSpeedPxPerSecond > 0.0) {
                 liftoffThr = throttle;
-                throttle = static_cast<uint16_t>(AltitudeHold::settleDumpThr(liftoffThr));
+                throttle = dumpThrottle(liftoffThr);
                 phase = Phase::Cut;
                 lastStepUs = nowUs;
                 closedPhase = true;
@@ -249,7 +250,7 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
     baseline.pitch = kAxisCenter;
     baseline.roll = kAxisCenter;
     session.setBaseline(baseline);
-    session.close(false);
+    session.close();
 
     writeExperimentJson(
         session.directory() + "/experiment.json",
@@ -258,24 +259,13 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
         channel.passport().normalizationVersion,
         result.ok ? "OK" : "INCOMPLETE");
 
-    ArxOutputModel outputs[kArxOutputs];
-    for (int index = 0; index < kArxOutputs; ++index) {
-        outputs[index].name =
-            index == 0 ? "dx_w" : (index == 1 ? "dy_h" : (index == 2 ? "log_s" : "alpha"));
-    }
-    double baselineValues[4] = {
+    const double baselineValues[4] = {
         static_cast<double>(baseline.throttle),
         static_cast<double>(kAxisCenter),
         static_cast<double>(kAxisCenter),
         static_cast<double>(kAxisCenter)};
-    result.model.setFromFit(
-        ArxStatus::InsufficientData,
-        result.ok ? "baseline_liftoff_and_stop_climb" : "throttle_step_incomplete",
-        baselineValues,
-        16667.0,
-        0,
-        outputs);
-    result.model.setVisionMotion(vision);
+    result.model.setBaseline(baselineValues);
+    result.model.setReason(result.ok ? "baseline_liftoff_and_stop_climb" : "throttle_step_incomplete");
     if (havePrior) {
         result.model.setVertical(prior.vertical());
     }
@@ -287,11 +277,6 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
         sticks.hoverThrottle = stopClimbThr;
         sticks.present = true;
         sticks.hoverMeasured = true;
-        if (havePrior && prior.hasRollHold()) {
-            sticks.rollHoldStep = prior.sticks().rollHoldStep;
-            sticks.rollHoldMax = prior.sticks().rollHoldMax;
-            sticks.rollMeasured = true;
-        }
         result.model.setSticks(sticks);
         result.model.setBaselineThrottle(stopClimbThr);
         result.hoverThrottle = stopClimbThr;

@@ -19,9 +19,6 @@ add_executable(calibrate
     ExperimentUtils.cpp
     experiments/ThrottleStep.cpp
     experiments/HoverTrim.cpp
-    experiments/AxisPulse.cpp
-    experiments/ValidateForecast.cpp
-    experiments/Stubs.cpp
 )
 target_include_directories(calibrate PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

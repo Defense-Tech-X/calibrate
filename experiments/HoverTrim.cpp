@@ -4,6 +4,7 @@
 #include "Runtime.hpp"
 #include "common/IpcAtomics.hpp"
 #include "common/TrackReset.hpp"
+#include "identify/AltitudeCommand.hpp"
 #include "motion/VisualVertical.hpp"
 
 #include <cmath>
@@ -155,26 +156,6 @@ bool runNeutralPause(ExperimentContext& context) {
     return true;
 }
 
-uint16_t holdThrottle(
-    double uEq,
-    double kU,
-    double kV,
-    double kH,
-    double heightPx,
-    double hRefPx,
-    double speedPxPerSec) {
-    const double command =
-        uEq - (kH / kU) * (heightPx - hRefPx) - (kV / kU) * speedPxPerSec;
-    long rounded = std::lround(command);
-    if (rounded < 0) {
-        rounded = 0;
-    }
-    if (rounded > static_cast<long>(kAxisMax)) {
-        rounded = static_cast<long>(kAxisMax);
-    }
-    return static_cast<uint16_t>(rounded);
-}
-
 void writeExperimentJson(
     const std::string& path,
     bool ok,
@@ -216,7 +197,7 @@ const char* HoverTrimExperiment::name() const {
 
 ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
     ExperimentResult result;
-    ArxModel prior;
+    PlantModel prior;
     ControllerStick stick;
     if (!loadBaselineModel(context.activeModelPath, prior, stick)) {
         result.message = "active model required; run throttle_step first";
@@ -563,7 +544,7 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
     baseline.pitch = kAxisCenter;
     baseline.roll = kAxisCenter;
     context.session.setBaseline(baseline);
-    context.session.close(false);
+    context.session.close();
 
     writeExperimentJson(
         context.session.directory() + "/experiment.json",

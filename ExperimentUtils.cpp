@@ -5,7 +5,7 @@
 
 #include <windows.h>
 
-bool loadBaselineModel(const std::string& path, ArxModel& model, ControllerStick& hoverStick) {
+bool loadBaselineModel(const std::string& path, PlantModel& model, ControllerStick& hoverStick) {
     if (!model.load(path)) {
         return false;
     }
@@ -26,7 +26,7 @@ bool loadBaselineModel(const std::string& path, ArxModel& model, ControllerStick
 }
 
 void saveDraftModel(
-    const ArxModel& model,
+    const PlantModel& model,
     const std::string& sessionDir,
     const std::string& activePath,
     bool promote) {

@@ -5,7 +5,7 @@
 #include "PointsReader.hpp"
 #include "Runtime.hpp"
 #include "SessionLog.hpp"
-#include "identify/ArxModel.hpp"
+#include "identify/PlantModel.hpp"
 
 #include <cstdint>
 #include <string>
@@ -21,7 +21,7 @@ struct ExperimentContext {
 struct ExperimentResult {
     bool ok = false;
     std::string message;
-    ArxModel model;
+    PlantModel model;
     double hoverThrottle = 0.0;
 };
 
@@ -32,8 +32,8 @@ public:
     virtual ExperimentResult run(ExperimentContext& context) = 0;
 };
 
-bool loadBaselineModel(const std::string& path, ArxModel& model, ControllerStick& hoverStick);
-void saveDraftModel(const ArxModel& model, const std::string& sessionDir, const std::string& activePath, bool promote);
+bool loadBaselineModel(const std::string& path, PlantModel& model, ControllerStick& hoverStick);
+void saveDraftModel(const PlantModel& model, const std::string& sessionDir, const std::string& activePath, bool promote);
 
 // Neutral sticks for a few seconds so the operator can arm / settle UI (same idea as task reset).
 inline constexpr uint64_t kCalibrateResetHoldUs = 3000000;
