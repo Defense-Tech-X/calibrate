@@ -10,6 +10,13 @@ class VerifyStill : public Phase {
 public:
     const char* name() const override { return "verify_still"; }
 
+    std::string intent() const override {
+        return phaseText(
+            "throttle 0: the point cloud must stay still for %.1f s (limit %.1f s), the drone rests on the ground",
+            kStillForUs / 1.0e6,
+            kLimitUs / 1.0e6);
+    }
+
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override {
         command.vertical.mode = VerticalCommand::Mode::Throttle;
         command.vertical.throttle = kAxisMin;

@@ -1,12 +1,21 @@
 #include "flight/FlightRunner.hpp"
 
+#include "io/Clock.hpp"
+
 #include <cstdio>
 
 namespace {
 
-void announce(const char* what, const Phase& phase) {
-    std::printf("phase %s: %s\n", phase.name(), what);
+void announce(const Phase& phase, const std::string& what) {
+    std::printf("phase %s: %s\n", phase.name(), what.c_str());
     std::fflush(stdout);
+}
+
+void publishNotes(Phase& phase, uint64_t nowUs, JournalWriter& journal) {
+    for (const std::string& text : phase.takeNotes()) {
+        journal.event(nowUs, text);
+        announce(phase, text);
+    }
 }
 
 void printStatus(const Phase& phase, const PlantState& state) {
@@ -36,27 +45,42 @@ void printStatus(const Phase& phase, const PlantState& state) {
     std::fflush(stdout);
 }
 
+JournalOutcome journalOutcome(FlightOutcome::Kind kind) {
+    switch (kind) {
+    case FlightOutcome::Kind::Completed:
+        return JournalOutcome::Completed;
+    case FlightOutcome::Kind::Failed:
+        return JournalOutcome::Failed;
+    case FlightOutcome::Kind::Aborted:
+        break;
+    }
+    return JournalOutcome::Aborted;
+}
+
 inline constexpr uint64_t kStatusEveryUs = 500000;
 
 } // namespace
 
-FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, VerticalChannelLog& log) {
+FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, JournalWriter& journal) {
     FlightOutcome outcome;
     size_t current = 0;
     bool started = false;
     uint64_t lastStatusUs = 0;
 
+    journal.flightStart(qpcNowUs(), plant.flightId());
     plant.run([&](const PlantState& state, PlantCommand& command) {
-        log.record(state, plant.verticalChannel());
         while (current < phases.size()) {
             Phase& phase = *phases[current];
             if (!started) {
                 plant.setPhaseTag(phase.name());
                 phase.start(state.nowUs);
                 started = true;
-                announce("start", phase);
+                const std::string intent = phase.intent();
+                journal.phaseStart(state.nowUs, phase.name(), intent);
+                announce(phase, "start - " + intent);
             }
             const PhaseStatus status = phase.tick(state, command);
+            publishNotes(phase, state.nowUs, journal);
             if (status == PhaseStatus::Running) {
                 if (state.nowUs - lastStatusUs >= kStatusEveryUs) {
                     lastStatusUs = state.nowUs;
@@ -68,10 +92,10 @@ FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Vertica
                 outcome.kind = FlightOutcome::Kind::Failed;
                 outcome.phase = phase.name();
                 outcome.message = phase.failure();
-                announce(("failed: " + phase.failure()).c_str(), phase);
+                announce(phase, "failed: " + phase.failure());
                 return false;
             }
-            announce("done", phase);
+            announce(phase, "done");
             ++current;
             started = false;
         }
@@ -83,6 +107,6 @@ FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Vertica
         outcome.phase = current < phases.size() ? phases[current]->name() : "";
         outcome.message = plant.stopped() ? "interrupted" : "plant channel failed";
     }
-    log.close(plant.verticalChannel());
+    journal.flightEnd(qpcNowUs(), journalOutcome(outcome.kind), outcome.phase, outcome.message);
     return outcome;
 }

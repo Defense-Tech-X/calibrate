@@ -12,6 +12,7 @@ public:
     AcquireHover(uint16_t uLift, uint16_t uEq) : uLift_(uLift), uEq_(uEq) {}
 
     const char* name() const override { return "acquire_hover"; }
+    std::string intent() const override;
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override;
 
     bool locked() const { return locked_; }

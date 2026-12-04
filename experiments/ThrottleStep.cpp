@@ -21,6 +21,17 @@ class ThrottleSweep : public Phase {
 public:
     const char* name() const override { return "sweep"; }
 
+    std::string intent() const override {
+        return phaseText(
+            "raise throttle by %u every %.1f s from 0 until a clean climb (liftoff), drop %d below it, then cut "
+            "by %u every %.1f s until a clean descent (stop climb)",
+            kThrottleStep,
+            kSettleUs / 1.0e6,
+            kDumpBelowLiftoff,
+            kThrottleStep,
+            kSettleUs / 1.0e6);
+    }
+
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override {
         if (lastStepUs_ == 0) {
             lastStepUs_ = state.nowUs;
@@ -45,24 +56,22 @@ private:
             throttle_ = static_cast<uint16_t>(std::max(0, static_cast<int>(liftoff_) - kDumpBelowLiftoff));
             cutting_ = true;
             lastStepUs_ = state.nowUs;
-            std::printf(
-                "sweep: LIFTOFF thr=%u -> dump %u; height=%.2f speed=%.2f px/s\n",
+            note(phaseText(
+                "liftoff at thr=%u (h=%.2f px, v=%.2f px/s), drop to %u",
                 liftoff_,
-                throttle_,
                 report->visualHeightPx,
-                speed);
-            std::fflush(stdout);
+                speed,
+                throttle_));
             return PhaseStatus::Running;
         }
         if (cutting_ && cleanSpeed && speed < 0.0) {
             stopClimb_ = throttle_;
-            std::printf(
-                "sweep: STOP_CLIMB thr=%u (liftoff was %u) height=%.2f speed=%.2f px/s\n",
+            note(phaseText(
+                "stop climb at thr=%u (h=%.2f px, v=%.2f px/s), liftoff was %u",
                 stopClimb_,
-                liftoff_,
                 report->visualHeightPx,
-                speed);
-            std::fflush(stdout);
+                speed,
+                liftoff_));
             return PhaseStatus::Done;
         }
         if (state.nowUs - lastStepUs_ < kSettleUs) {
@@ -116,12 +125,6 @@ const char* ThrottleStepExperiment::name() const {
 ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
     Plant& plant = context.plant;
     openSession(context, name());
-    std::printf(
-        "throttle_step: step %u / %.1fs; clean climb -> liftoff; dump %d; clean descent -> stopClimb\n",
-        kThrottleStep,
-        kSettleUs / 1.0e6,
-        kDumpBelowLiftoff);
-    std::fflush(stdout);
 
     Grounded grounded(plant);
     ThrottleSweep sweep;
@@ -129,9 +132,8 @@ ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
     phases.push_back(&sweep);
 
     const std::string sessionDir = context.session.directory();
-    VerticalChannelLog channelLog(sessionDir);
-    const FlightOutcome outcome = runFlight(plant, phases, channelLog);
-    context.session.close();
+    const FlightOutcome outcome = runFlight(plant, phases, context.journal);
+    closeSession(context);
 
     ExperimentResult result;
     result.ok = outcome.completed();

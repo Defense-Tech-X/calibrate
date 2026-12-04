@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
     PlantModel model;
     model.load(activePath);
 
+    JournalWriter journal;
     Plant plant(model);
     SessionLog session;
     try {
@@ -61,7 +62,7 @@ int main(int argc, char** argv) {
         plant.open();
         std::printf("calibrate: channels ready, starting %s (Ctrl+C parks throttle and stops)\n", name.c_str());
         std::fflush(stdout);
-        ExperimentContext context{ plant, session, qpcNowUs(), kSessionsRoot, activePath };
+        ExperimentContext context{ plant, session, journal, qpcNowUs(), kSessionsRoot, activePath };
         const ExperimentResult result = experiment->run(context);
         std::printf("%s: %s\n", experiment->name(), result.message.c_str());
         std::fflush(stdout);

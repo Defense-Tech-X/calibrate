@@ -3,7 +3,6 @@
 #include "flight/Phase.hpp"
 
 #include <cstdint>
-#include <cstdio>
 
 // Throttle 0, sticks centered, so the operator can arm the craft and settle the sim UI.
 class NeutralHold : public Phase {
@@ -12,10 +11,8 @@ public:
 
     const char* name() const override { return "neutral"; }
 
-    void start(uint64_t nowUs) override {
-        Phase::start(nowUs);
-        std::printf("neutral: thr=0 sticks centered for %.1fs, arm the craft\n", holdUs_ / 1.0e6);
-        std::fflush(stdout);
+    std::string intent() const override {
+        return phaseText("throttle 0, sticks centered for %.1f s: the operator arms the craft", holdUs_ / 1.0e6);
     }
 
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override {

@@ -17,7 +17,6 @@ add_executable(calibrate
     main.cpp
     Experiment.cpp
     flight/FlightRunner.cpp
-    flight/VerticalChannelLog.cpp
     phases/AcquireHover.cpp
     experiments/ThrottleStep.cpp
     experiments/HoverTrim.cpp

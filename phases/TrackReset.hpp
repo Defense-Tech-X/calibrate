@@ -13,6 +13,10 @@ public:
 
     const char* name() const override { return "track_reset"; }
 
+    std::string intent() const override {
+        return "throttle 0: vision redetects its points on the resting drone, the vertical scale restarts";
+    }
+
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override {
         command.vertical.mode = VerticalCommand::Mode::Throttle;
         command.vertical.throttle = kAxisMin;

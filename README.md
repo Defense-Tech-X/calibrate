@@ -28,10 +28,12 @@ Run from `D:\projects\bpla`: sessions are written to `sessions\<id>` and the mod
 .\calibrate\out\debug\calibrate.exe hover_trim
 ```
 
+A session holds `journal.bin` (the flight journal, see `plant/README.md`), `experiment.json`, `model.json` and `telemetry.jsonl`. A flight is read with `replay`, `analysis\describe.py` and `analysis\analyze.py`; the journal itself is never opened in an LLM.
+
 ## Flights are built from phases
 
 ```
-flight/       Phase, runFlight (phases in order, one tick handed over on finish), VerticalChannelLog
+flight/       Phase (with its intent and notes), runFlight (phases in order, one tick handed over on finish)
 phases/       NeutralHold, TrackReset, VerifyStill, Grounded (the three in order), AcquireHover
 experiments/  each experiment = shared phases + its own measuring phase
 ```

@@ -23,6 +23,20 @@ std::string formatNum(double value) {
 
 enum class KhVerdict { None, Accept, Increase, Decrease };
 
+const char* verdictAdvice(KhVerdict verdict) {
+    switch (verdict) {
+    case KhVerdict::Accept:
+        return "stayed inside +-0.5 px of h_ref, this value is good";
+    case KhVerdict::Increase:
+        return "did not climb to h_ref, increase k_h and restart the test";
+    case KhVerdict::Decrease:
+        return "left the h_ref band upward or oscillated, decrease k_h and restart the test";
+    case KhVerdict::None:
+        break;
+    }
+    return "no verdict";
+}
+
 // Holds the acquired hRef with the plant's hold law for kProbeUs and judges the model's kH.
 class KhProbe : public Phase {
 public:
@@ -30,16 +44,25 @@ public:
 
     const char* name() const override { return "kh_probe"; }
 
+    std::string intent() const override {
+        return phaseText(
+            "hold h_ref=%.2f px for %.1f s with the model's hold law; k_h passes if h stays within +-%.1f px",
+            hover_.hRefPx(),
+            kProbeUs / 1.0e6,
+            kBandPx);
+    }
+
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override {
         command.vertical.mode = VerticalCommand::Mode::HoldHeight;
         command.vertical.hRefPx = hover_.hRefPx();
         if (state.verticalUpdated && state.vertical->heightValid) {
-            note(state.vertical->visualHeightPx);
+            sample(state.vertical->visualHeightPx);
         }
         if (!haveSample_ || elapsedUs(state) < kProbeUs) {
             return PhaseStatus::Running;
         }
         verdict_ = judge();
+        note(phaseText("h %.2f..%.2f px: %s", minH_, maxH_, verdictAdvice(verdict_)));
         return PhaseStatus::Done;
     }
 
@@ -49,7 +72,7 @@ public:
     double spanPx() const { return maxH_ - minH_; }
 
 private:
-    void note(double height) {
+    void sample(double height) {
         const double hRef = hover_.hRefPx();
         aboveRef_ = aboveRef_ || height > hRef;
         belowRef_ = belowRef_ || height < hRef;
@@ -78,20 +101,6 @@ private:
     double maxH_ = 0.0;
     KhVerdict verdict_ = KhVerdict::None;
 };
-
-const char* verdictAdvice(KhVerdict verdict) {
-    switch (verdict) {
-    case KhVerdict::Accept:
-        return "stayed inside +-0.5 px of h_ref, this value is good";
-    case KhVerdict::Increase:
-        return "did not climb to h_ref, increase k_h and restart the test";
-    case KhVerdict::Decrease:
-        return "left the h_ref band upward or oscillated, decrease k_h and restart the test";
-    case KhVerdict::None:
-        break;
-    }
-    return "no verdict";
-}
 
 const char* verdictMessage(KhVerdict verdict) {
     switch (verdict) {
@@ -192,9 +201,8 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
     phases.push_back(&probe);
 
     const std::string sessionDir = context.session.directory();
-    VerticalChannelLog channelLog(sessionDir);
-    const FlightOutcome outcome = runFlight(plant, phases, channelLog);
-    context.session.close();
+    const FlightOutcome outcome = runFlight(plant, phases, context.journal);
+    closeSession(context);
 
     record.ok = outcome.completed() && probe.verdict() == KhVerdict::Accept;
     record.hRefPx = hover.hRefPx();
@@ -205,11 +213,6 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
         record.hAbovePx = probe.maxHeightPx();
     }
     writeExperimentJson(sessionDir + "/experiment.json", record);
-
-    if (outcome.completed()) {
-        std::printf("hover_trim: kH=%s %s\n", formatNum(record.vertical.kH).c_str(), verdictAdvice(probe.verdict()));
-        std::fflush(stdout);
-    }
 
     result.ok = record.ok;
     result.model = prior;
