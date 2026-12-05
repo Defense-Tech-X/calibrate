@@ -1,5 +1,7 @@
 #include "flight/FlightRunner.hpp"
 
+#include "flight/VisionGuard.hpp"
+
 #include "io/Clock.hpp"
 
 #include <cstdio>
@@ -61,16 +63,33 @@ inline constexpr uint64_t kStatusEveryUs = 500000;
 
 } // namespace
 
-FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, JournalWriter& journal) {
+FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Phase* landing, JournalWriter& journal) {
     FlightOutcome outcome;
     size_t current = 0;
     bool started = false;
+    bool finished = false;
     uint64_t lastStatusUs = 0;
+    VisionGuard vision;
 
     journal.flightStart(qpcNowUs(), plant.flightId());
     plant.run([&](const PlantState& state, PlantCommand& command) {
-        while (current < phases.size()) {
-            Phase& phase = *phases[current];
+        if (!vision.healthy(state)) {
+            outcome.kind = FlightOutcome::Kind::Failed;
+            outcome.phase = current < phases.size() ? phases[current]->name() : (landing != nullptr ? landing->name() : "");
+            outcome.message = vision.problem();
+            journal.event(state.nowUs, vision.problem());
+            std::printf("%s; throttle cut\n", vision.problem().c_str());
+            std::fflush(stdout);
+            finished = true;
+            return false;
+        }
+        while (true) {
+            const bool landingNow = current >= phases.size();
+            if (landingNow && landing == nullptr) {
+                finished = true;
+                return false;
+            }
+            Phase& phase = landingNow ? *landing : *phases[current];
             if (!started) {
                 plant.setPhaseTag(phase.name());
                 phase.start(state.nowUs);
@@ -88,25 +107,45 @@ FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Journal
                 }
                 return true;
             }
+            if (landingNow) {
+                outcome.landed = status == PhaseStatus::Done;
+                if (outcome.landed) {
+                    announce(phase, "done");
+                } else {
+                    announce(phase, "failed: " + phase.failure());
+                    journal.event(state.nowUs, "landing failed: " + phase.failure());
+                }
+                finished = true;
+                return false;
+            }
             if (status == PhaseStatus::Failed) {
                 outcome.kind = FlightOutcome::Kind::Failed;
                 outcome.phase = phase.name();
                 outcome.message = phase.failure();
                 announce(phase, "failed: " + phase.failure());
-                return false;
+                current = phases.size();
+            } else {
+                announce(phase, "done");
+                ++current;
+                if (current == phases.size()) {
+                    outcome.kind = FlightOutcome::Kind::Completed;
+                }
             }
-            announce(phase, "done");
-            ++current;
             started = false;
         }
-        outcome.kind = FlightOutcome::Kind::Completed;
-        return false;
     });
 
-    if (outcome.kind == FlightOutcome::Kind::Aborted) {
-        outcome.phase = current < phases.size() ? phases[current]->name() : "";
+    if (!finished) {
+        outcome.kind = FlightOutcome::Kind::Aborted;
+        outcome.phase = current < phases.size() ? phases[current]->name() : (landing != nullptr ? landing->name() : "");
         outcome.message = plant.stopped() ? "interrupted" : "plant channel failed";
+        outcome.landed = false;
     }
-    journal.flightEnd(qpcNowUs(), journalOutcome(outcome.kind), outcome.phase, outcome.message);
+    journal.flightEnd(
+        qpcNowUs(),
+        journalOutcome(outcome.kind),
+        outcome.phase,
+        outcome.message,
+        outcome.landed ? JournalEnding::Landed : JournalEnding::Cut);
     return outcome;
 }

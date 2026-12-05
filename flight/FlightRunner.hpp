@@ -13,10 +13,28 @@ struct FlightOutcome {
     // The phase that failed or was running at Ctrl+C.
     std::string phase;
     std::string message;
+    // The landing phase finished: the throttle came down by itself, not by a cut.
+    bool landed = false;
     bool completed() const { return kind == Kind::Completed; }
+    const char* kindName() const {
+        switch (kind) {
+        case Kind::Completed:
+            return "completed";
+        case Kind::Failed:
+            return "failed";
+        case Kind::Aborted:
+            break;
+        }
+        return "aborted";
+    }
 };
 
-// Runs the phases one after another on the plant loop. A phase that finishes hands the same
-// tick to the next one, so no sample falls between phases. The journal gets the flight's
-// start, each phase with its intent, the phases' notes and the outcome.
-FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, JournalWriter& journal);
+// Runs the phases one after another on the plant loop, then the landing phase. A phase that
+// finishes hands the same tick to the next one, so no sample falls between phases. A failed
+// phase goes straight to the landing; Ctrl+C or a failed landing leave the throttle cut.
+// Without a landing phase (nullptr) the throttle is cut when the phases end.
+// Lost vision (VisionGuard) fails the flight at once and cuts the throttle, also in the landing:
+// without points neither the measurement nor the landing can be trusted.
+// The journal gets the flight's start, each phase with its intent, the phases' notes, the
+// outcome of the measuring phases and whether the flight landed.
+FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Phase* landing, JournalWriter& journal);

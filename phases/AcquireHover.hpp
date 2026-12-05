@@ -4,31 +4,27 @@
 
 #include <cstdint>
 
-// From the ground to a hover reference: climb at uLift for 1 s after the visual height
-// becomes valid, then coast at uEq until the vertical speed crosses zero. That inertial
-// apex is hRef.
+// From the ground to a hover reference: climb at uClimb for 1 s after the visual height
+// becomes valid, then coast at uEq for a fixed time. The height at its end is hRef. A fixed
+// time rather than the apex: a false descent in the estimate would end an apex search early.
 class AcquireHover : public Phase {
 public:
-    AcquireHover(uint16_t uLift, uint16_t uEq) : uLift_(uLift), uEq_(uEq) {}
+    AcquireHover(uint16_t uClimb, uint16_t uEq) : uClimb_(uClimb), uEq_(uEq) {}
 
     const char* name() const override { return "acquire_hover"; }
     std::string intent() const override;
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override;
 
-    bool locked() const { return locked_; }
     double hRefPx() const { return hRefPx_; }
 
 private:
     PhaseStatus climb(const PlantState& state, bool heightSample);
-    PhaseStatus coast(const PlantState& state, bool fullSample);
+    PhaseStatus coast(const PlantState& state);
 
-    uint16_t uLift_;
+    uint16_t uClimb_;
     uint16_t uEq_;
     bool coasting_ = false;
     uint64_t heightValidUs_ = 0;
     uint64_t coastStartUs_ = 0;
-    bool havePrevSpeed_ = false;
-    double prevSpeed_ = 0.0;
-    bool locked_ = false;
     double hRefPx_ = 0.0;
 };

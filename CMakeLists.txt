@@ -17,9 +17,18 @@ add_executable(calibrate
     main.cpp
     Experiment.cpp
     flight/FlightRunner.cpp
+    flight/VisionGuard.cpp
     phases/AcquireHover.cpp
-    experiments/ThrottleStep.cpp
-    experiments/HoverTrim.cpp
+    phases/Land.cpp
+    experiments/throttle_step/ThrottleStep.cpp
+    experiments/throttle_step/LiftRamp.cpp
+    experiments/throttle_step/ClimbOut.cpp
+    experiments/throttle_step/StopRamp.cpp
+    experiments/throttle_step/Descend.cpp
+    experiments/throttle_step/LiftSearch.cpp
+    experiments/throttle_step/SearchFiles.cpp
+    experiments/hover_trim/HoverTrim.cpp
+    experiments/hover_trim/HoldProbe.cpp
 )
 target_include_directories(calibrate PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
