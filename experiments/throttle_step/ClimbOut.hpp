@@ -5,8 +5,8 @@
 #include <cstdint>
 
 // Takes the drone that has just left the ground up out of its cushion: from the throttle it was
-// seen lifting at, the throttle rises by kStepCounts every kStepUs while the drone climbs slower
-// than kClimbPxPerSecond, until the height reaches kTargetPx (limit kLimitUs, else the run fails).
+// seen lifting at, the throttle rises by kStepCounts every kStepUs while the drone still floats
+// under kCushionPx, until the height reaches kTargetPx (limit kLimitUs, else the run fails).
 class ClimbOut : public Phase {
 public:
     explicit ClimbOut(const LiftRamp& lift) : lift_(lift) {}
@@ -21,7 +21,7 @@ public:
     static constexpr uint16_t kStepCounts = 200;
     static constexpr uint64_t kStepUs = 500000;
     static constexpr double kTargetPx = 5.0;
-    static constexpr double kClimbPxPerSecond = 0.5;
+    static constexpr double kCushionPx = 2.0;
     static constexpr uint64_t kLimitUs = 15000000;
 
 private:

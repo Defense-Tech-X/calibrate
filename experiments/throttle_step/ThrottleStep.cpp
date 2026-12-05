@@ -26,7 +26,7 @@ FlownExperiment flyExperiment(ExperimentContext& context, const char* experiment
     Grounded grounded(context.plant);
     LiftRamp lift(record.legs);
     ClimbOut climb(lift);
-    StopRamp stop(climb);
+    StopRamp stop(lift);
     Descend descend(stop);
     std::vector<Phase*> phases = grounded.phases();
     phases.insert(phases.end(), { &lift, &climb, &stop, &descend });
@@ -51,7 +51,7 @@ std::string answerText(const ExperimentRecord& record, double ownSpeed) {
         seen.throttle);
     const ClimbStop& stop = record.stop;
     text += phaseText(
-        "\n  out of the cushion at thr=%u; the climb stopped at thr=%u (h=%.1f px); clean descent at thr=%u; %s",
+        "\n  out of the cushion at thr=%u; the climb stopped at thr=%u (h=%.1f px); going down at thr=%u; %s",
         record.climbOutThrottle,
         stop.apexThrottle,
         stop.apexPx,

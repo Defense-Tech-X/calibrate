@@ -2,8 +2,7 @@
 
 std::string Descend::intent() const {
     return phaseText(
-        "hold %u under the descent throttle until h <= %.1f px (limit %.1f s), then the stick down to 0 over %.1f s",
-        kBelowCounts,
+        "hold the descent throttle until h <= %.1f px (limit %.1f s), then the stick down to 0 over %.1f s",
         kTouchdownPx,
         kLimitUs / 1.0e6,
         kStickDownUs / 1.0e6);
@@ -11,8 +10,7 @@ std::string Descend::intent() const {
 
 void Descend::start(uint64_t nowUs) {
     Phase::start(nowUs);
-    const uint16_t descent = stop_.seen().descentThrottle;
-    holdThrottle_ = descent > kBelowCounts ? static_cast<uint16_t>(descent - kBelowCounts) : 0;
+    holdThrottle_ = stop_.seen().descentThrottle;
     throttle_ = holdThrottle_;
 }
 

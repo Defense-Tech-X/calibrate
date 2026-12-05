@@ -49,9 +49,11 @@ The scale locks once a track has moved down by at least `motionThresholdPx` (1 p
 One run is **one flight through every regime the model check needs**, and one experiment of a pilot's search for \(u_{lift}\). No model is used in it: the drone may be new.
 
 1. **Lift:** from 0 the stick rises until the drone is seen lifting: a valid visual height (a rise of 1 px), as a pilot sees it; the jolt of a fast stick (around 10500 at 1000/s) moves the points less.
-2. **Climb-out:** from that throttle the stick rises by 200 every 0.5 s while the drone climbs slower than 0.5 px/s, until the height reaches 5 px (limit 15 s, else the run fails).
-3. **Stop:** the stick goes down at 100/s until a clean descent (\(v \le -0.3\) px/s). The throttle at the highest height is where the climb stopped: the top of the balance band seen from above.
-4. **Descent:** the stick holds 200 under the descent throttle until the height is down to 0.5 px (limit 40 s), then goes down to 0 over 2 s, as a pilot lowers it.
+2. **Climb-out:** from that throttle the stick rises by 200 every 0.5 s while the drone still floats under 2 px, until the height reaches 5 px (limit 15 s, else the run fails).
+3. **Stop:** the stick drops back to the start of the liftoff region (at or under the throttle the drone lifted on), then goes down at 100/s until the height has stayed 2 px under the highest one for 0.5 s. The throttle at the highest height is where the climb stopped: the top of the balance band seen from above.
+4. **Descent:** the stick holds the throttle the drone was seen going down on until the height is down to 0.5 px (limit 40 s), then goes down to 0 over 2 s, as a pilot lowers it.
+
+The phases switch on the height, held over time, as a pilot sees it: the visual speed jumps by several px/s from frame to frame, and one sample of it once read as a descent at 13689 while the drone was still climbing; the drone then held 13489 up to the top of the frame (745278812319). The stop starts from the liftoff region because the liftoff seen on a fast stick lies up to 1000 above the real one: the climb from there leaves the frame.
 
 The detections only switch the phases; the journal keeps the whole flight, and `analysis\model_check.py` checks any form of the model against such flights (prediction against the observed height and speed). A flight takes about 45 s.
 

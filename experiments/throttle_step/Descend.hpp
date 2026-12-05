@@ -4,8 +4,7 @@
 
 #include <cstdint>
 
-// Brings the drone down without a model: holds kBelowCounts under the throttle of the detected
-// descent until the height is down to kTouchdownPx (or kLimitUs passes), then the stick goes down
+// Brings the drone down without a model: holds the throttle it was seen going down on until the height is down to kTouchdownPx (or kLimitUs passes), then the stick goes down
 // to 0 over kStickDownUs, as a pilot lowers it.
 class Descend : public Phase {
 public:
@@ -18,7 +17,6 @@ public:
 
     bool touchdownSeen() const { return touchdownSeen_; }
 
-    static constexpr uint16_t kBelowCounts = 200;
     static constexpr double kTouchdownPx = 0.5;
     static constexpr uint64_t kLimitUs = 40000000;
     static constexpr uint64_t kStickDownUs = 2000000;

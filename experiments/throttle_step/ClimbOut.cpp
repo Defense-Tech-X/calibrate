@@ -2,11 +2,11 @@
 
 std::string ClimbOut::intent() const {
     return phaseText(
-        "from the liftoff throttle raise by %u every %.1f s while the climb is slower than %.1f px/s, until h >= "
+        "from the liftoff throttle raise by %u every %.1f s while h < %.1f px, until h >= "
         "%.1f px (limit %.1f s): out of the cushion",
         kStepCounts,
         kStepUs / 1.0e6,
-        kClimbPxPerSecond,
+        kCushionPx,
         kTargetPx,
         kLimitUs / 1.0e6);
 }
@@ -28,9 +28,8 @@ PhaseStatus ClimbOut::tick(const PlantState& state, PlantCommand& command) {
     if (elapsedUs(state) >= kLimitUs) {
         return fail("target height not reached");
     }
-    const bool climbingSlowly = report != nullptr && report->speedValid &&
-        report->visualVerticalSpeedPxPerSecond < kClimbPxPerSecond;
-    if (climbingSlowly && state.nowUs - lastStepUs_ >= kStepUs && throttle_ <= kAxisMax - kStepCounts) {
+    const bool onCushion = report != nullptr && report->heightValid && report->visualHeightPx < kCushionPx;
+    if (onCushion && state.nowUs - lastStepUs_ >= kStepUs && throttle_ <= kAxisMax - kStepCounts) {
         lastStepUs_ = state.nowUs;
         throttle_ = static_cast<uint16_t>(throttle_ + kStepCounts);
         command.vertical.throttle = throttle_;
