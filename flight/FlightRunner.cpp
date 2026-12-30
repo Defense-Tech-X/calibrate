@@ -3,6 +3,7 @@
 #include "flight/VisionGuard.hpp"
 
 #include "io/Clock.hpp"
+#include "io/FlightSignal.hpp"
 
 #include <cstdio>
 
@@ -70,7 +71,9 @@ FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Phase* 
     bool finished = false;
     uint64_t lastStatusUs = 0;
     VisionGuard vision;
+    FlightSignal signal;
 
+    signal.begin(plant.flightId());
     journal.flightStart(qpcNowUs(), plant.flightId());
     plant.run([&](const PlantState& state, PlantCommand& command) {
         if (!vision.healthy(state)) {
@@ -147,5 +150,6 @@ FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Phase* 
         outcome.phase,
         outcome.message,
         outcome.landed ? JournalEnding::Landed : JournalEnding::Cut);
+    signal.end();
     return outcome;
 }

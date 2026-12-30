@@ -37,4 +37,5 @@ struct FlightOutcome {
 // without points neither the measurement nor the landing can be trusted.
 // The journal gets the flight's start, each phase with its intent, the phases' notes, the
 // outcome of the measuring phases and whether the flight landed.
+// The flight's start and end are also announced in shared memory (FlightSignal) for observers.
 FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Phase* landing, JournalWriter& journal);
