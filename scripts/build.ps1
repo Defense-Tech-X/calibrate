@@ -66,6 +66,11 @@ if (-not (Test-Path $cmake)) { throw 'CMake not found.' }
 if (-not (Test-Path $ninja)) { throw 'Ninja not found.' }
 $env:PATH = (@((Split-Path $cmake), (Split-Path $ninja)) + ($env:PATH -split ';')) -join ';'
 
+# Ninja finds the headers a file depends on by the compiler's localized messages. In a console with
+# another code page than at the first configure it does not recognise them, and an edited header
+# rebuilds nothing.
+& (Join-Path $env:SystemRoot 'System32\chcp.com') 866 | Out-Null
+
 Set-Location $Root
 & $cmake --preset $Preset
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

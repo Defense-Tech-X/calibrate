@@ -16,6 +16,13 @@ inline constexpr double kReferenceSlowPxPerSecond = 0.5;
 inline constexpr double kTouchdownPx = 0.5;
 inline constexpr uint64_t kWindDownUs = 2000000;
 
+// Far from the start position the height is off by up to about 1 px and may never get down to
+// kTouchdownPx on the ground (1680267673960). Below kNearGroundPx a reference that keeps going
+// down moves a flying drone, so a height that found no new low for kStillUs is the ground.
+inline constexpr double kNearGroundPx = 2.0;
+inline constexpr double kNewLowPx = 0.1;
+inline constexpr uint64_t kStillUs = 1000000;
+
 // Without a valid speed this long in the air the landing cannot be controlled.
 inline constexpr uint64_t kBlindLimitUs = 1000000;
 inline constexpr uint64_t kLimitUs = 40000000;
@@ -38,7 +45,12 @@ std::string Land::intent() const {
                kReferenceTimeS,
                kReferenceSlowPxPerSecond,
                kReferenceFastPxPerSecond) +
-        phaseText("touchdown at h <= %.1f px: throttle to 0 over %.1f s", kTouchdownPx, kWindDownUs / 1.0e6);
+        phaseText(
+            "touchdown at h <= %.1f px, or below %.1f px with no new low for %.0f s: throttle to 0 over %.1f s",
+            kTouchdownPx,
+            kNearGroundPx,
+            kStillUs / 1.0e6,
+            kWindDownUs / 1.0e6);
 }
 
 PhaseStatus Land::tick(const PlantState& state, PlantCommand& command) {
@@ -63,7 +75,8 @@ PhaseStatus Land::descend(const PlantState& state) {
         lastSpeedUs_ = state.nowUs;
     }
     followReference(state, report);
-    if (ramp_ && report != nullptr && report->heightValid && report->visualHeightPx <= kTouchdownPx) {
+    const bool heightSeen = ramp_ && report != nullptr && report->heightValid;
+    if (heightSeen && (report->visualHeightPx <= kTouchdownPx || standsStill(state.nowUs, report->visualHeightPx))) {
         note(phaseText(
             "touchdown at thr=%u (h=%.2f px, v=%.2f px/s, h_ref %.2f px)",
             throttle_,
@@ -81,6 +94,15 @@ PhaseStatus Land::descend(const PlantState& state) {
         return fail(phaseText("no touchdown within %.0f s", kLimitUs / 1.0e6));
     }
     return PhaseStatus::Running;
+}
+
+bool Land::standsStill(uint64_t nowUs, double heightPx) {
+    if (heightPx > kNearGroundPx || lowestSinceUs_ == 0 || heightPx < lowestPx_ - kNewLowPx) {
+        lowestSinceUs_ = nowUs;
+        lowestPx_ = heightPx;
+        return false;
+    }
+    return nowUs - lowestSinceUs_ >= kStillUs;
 }
 
 void Land::followReference(const PlantState& state, const VisualChannelReport* report) {

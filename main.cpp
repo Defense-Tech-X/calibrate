@@ -1,7 +1,11 @@
 #include "Experiment.hpp"
 #include "Plant.hpp"
 #include "experiments/hover_trim/HoverTrim.hpp"
+#include "experiments/moves/BlindMove.hpp"
+#include "experiments/moves/LongHold.hpp"
+#include "experiments/moves/PlaceHold.hpp"
 #include "experiments/throttle_step/ThrottleStep.hpp"
+#include "experiments/tilt_step/TiltStep.hpp"
 #include "io/Clock.hpp"
 #include "model/PlantModel.hpp"
 
@@ -20,7 +24,12 @@ void printUsage() {
         "Usage: calibrate <experiment>\n"
         "Each run is one flight that checks the active model and records it; the model is never changed.\n"
         "  throttle_step  liftoff, climb, stop and descent on the stick alone; checks u_lift\n"
-        "  hover_trim     move to 8 px and hold 10 s on the hold law; checks the hold\n");
+        "  hover_trim     take the start position and hold it 10 s on the hold law; checks the hold\n"
+        "  roll_step      from the start position hold the roll stick right, then as long left; records the way sideways\n"
+        "  pitch_step     the same with the pitch stick; records the way ahead\n"
+        "  place_hold     go to places on each side and ahead, then keep the start place a minute; checks the hold\n"
+        "  long_hold      keep one point of the air for 5 minutes; checks the hold\n"
+        "  blind_move     go to places on each side and ahead on the model's forecast alone; checks the forecast\n");
 }
 
 std::unique_ptr<Experiment> makeExperiment(const std::string& name) {
@@ -29,6 +38,21 @@ std::unique_ptr<Experiment> makeExperiment(const std::string& name) {
     }
     if (name == "hover_trim") {
         return std::make_unique<HoverTrimExperiment>();
+    }
+    if (name == "roll_step") {
+        return std::make_unique<TiltStepExperiment>(HorizontalAxis::Sideways);
+    }
+    if (name == "pitch_step") {
+        return std::make_unique<TiltStepExperiment>(HorizontalAxis::Forward);
+    }
+    if (name == "place_hold") {
+        return std::make_unique<PlaceHoldExperiment>();
+    }
+    if (name == "long_hold") {
+        return std::make_unique<LongHoldExperiment>();
+    }
+    if (name == "blind_move") {
+        return std::make_unique<BlindMoveExperiment>();
     }
     return nullptr;
 }

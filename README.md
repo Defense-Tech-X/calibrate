@@ -1,8 +1,8 @@
 # calibrate
 
-Flies experiments that check the plant model against the drone and records the flights for the offline analysis. **It only reads the model** (`plant\models\active.json`): coefficients come from `analysis\model_check.py` over accepted flights and are written into the file by hand. The policy and the plan are in `D:\projects\bpla\ROADMAP.md`.
+Flies experiments that check the plant model against the drone and records the flights for the offline analysis. **It only reads the model** (`plant\models\active.json`): coefficients come from `analysis\model_check.py` and `analysis\horizontal_check.py` over accepted flights and are written into the file by hand. The policy and the plan are in `D:\projects\bpla\ROADMAP.md`.
 
-Only the vertical channel is covered so far.
+The vertical channel, sideways motion on the roll stick and forward motion on the pitch stick are covered. Yaw stays neutral.
 
 ## Build
 
@@ -26,20 +26,34 @@ Run from `D:\projects\bpla`. One run is one flight. Ctrl+C cuts the throttle and
 .\calibrate\out\debug\calibrate.exe hover_trim
 ```
 
+```powershell
+.\calibrate\out\debug\calibrate.exe place_hold
+```
+
+The same way: `roll_step`, `pitch_step`, `blind_move`, `long_hold`.
+
 Exit code 0: the flight went through all its phases; 2: it did not; 1: it did not start. Whether the hypothesis held is in the report, not in the exit code.
 
 ## Experiments
 
 Each one starts grounded: 3 s of throttle 0 and centered sticks (arm the craft), a vision track reset, then a still point cloud for 1 s.
 
+Experiments in the air then take the **start position** (`phases/StartPosition.hpp`): climb at \(u_{climb}\), coast at \(u_{eq}\) for 4 s, move to 8 px at 1.5 px/s and hold it until the height, smoothed over 0.1 s, has stayed within ±0.5 px for 2 s. The picture there becomes the reference of vision's points and of all motion channels (`AnchorScene`, see `plant/README.md`). It takes about 12-18 s from the liftoff; not settled within 20 s, the flight lands.
+
 | Experiment | Flight | Hypothesis |
 |---|---|---|
 | `throttle_step` | the stick alone, no hold law: up at 1000/s until the drone is seen lifting (a valid height, 1 px), out of the cushion to 5 px, down at 100/s until it descends, down to the ground | the model's \(u_{lift}\) is within 1000 counts below the throttle the drone was seen lifting at (it answers the stick late) |
-| `hover_trim` | climb at \(u_{climb}\), coast at \(u_{eq}\) for 4 s, move to 8 px at 1.5 px/s and hold 10 s on the hold law, land on the same law | the height stays within ±0.5 px of the target over the last 5 s |
+| `hover_trim` | the start position, held 10 s more on the hold law; land on the same law | the height stays within ±0.5 px of the target over the last 5 s |
+| `roll_step`, `pitch_step` | the start position, then the roll or pitch stick held 512 counts over the center for 4 s, neutral for 4 s, the same under it; land | equal holds bring the drone back, to within a quarter of the way it went first |
+| `place_hold` | the start position, then on the hold law 8 px to the right, to the left and back, 6 px ahead and back, 4 s at each place, and a minute at the start; land | the drone stays within 1 px of the path and of the place |
+| `blind_move` | the start position, a move right and one ahead on the hold law, which teach the plant the px of the flight, then 8 px right, left and ahead on the model's forecast alone, each with a return on the hold law; land | the model alone brings the drone to within 1 px of the place |
+| `long_hold` | the start position, held for 5 minutes; land | the drone stays within 0.5 px of the point on all three axes |
 
 A hypothesis is `confirmed`, `refuted` or `not tested`. A refuted one is a result, not a failed flight. The experiments suggest no coefficients.
 
-Lost vision (no point cloud for 1 s, or fewer than 20 points once a cloud held 20) fails the flight and cuts the throttle. If another phase of `hover_trim` fails, the drone still lands on the model.
+**Touchdown:** the height is down to 0.5 px, or below 2 px it has found no new low for 1 s; the throttle then winds down to 0 over 2 s.
+
+Lost vision (no point cloud for 1 s, or fewer than 20 points once a cloud held 20) fails the flight and cuts the throttle. If another phase of an experiment in the air fails, the drone still lands on the model; it also lands once it has gone 25 px over the ground (px of visual height).
 
 ## After the flight
 
@@ -49,14 +63,18 @@ A session `sessions\<id>` holds:
 - `experiment.json`: the outcome, the hypothesis and what the flight showed;
 - `telemetry.jsonl`: the old log, until S11.
 
-The person who watched the flight says whether it is **accepted** for the model fit: nothing but the model's sticks moved the drone. A snag, a collision, wind, a mode other than Angle or a lost scene rules it out, even when the outcome is `completed`.
+Before the recording is analysed, the person who watched the flight says whether it is **accepted** for the model fit: nothing but the model's sticks moved the drone. A snag, a collision, wind, a mode other than Angle or a lost scene rules it out, even when the outcome is `completed`.
 
 ## Structure
 
 ```
 main.cpp, Experiment.*      one run: load the model, open the channels, fly, report
 flight/                     Phase, runFlight (phases in order, then the landing), VisionGuard
-phases/                     shared phases: NeutralHold, TrackReset, VerifyStill, Grounded, AcquireHover, HeightRamp, Land
+phases/                     shared phases: NeutralHold, TrackReset, VerifyStill, Grounded, AcquireHover, SettleAtHeight, AnchorScene,
+                            StartPosition, HeightRamp, HorizontalPath, MoveAndHold, Land
 experiments/throttle_step/  LiftRamp, ClimbOut, StopRamp, Descend
 experiments/hover_trim/     HoldProbe
+experiments/tilt_step/      roll_step and pitch_step: StickHold
+experiments/moves/          place_hold, blind_move, long_hold: MovesReport
+experiments/FromStartPosition.*  a flight from grounded through the start position to the landing
 ```

@@ -2,9 +2,9 @@
 
 #include "experiments/hover_trim/HoldProbe.hpp"
 #include "flight/FlightRunner.hpp"
-#include "phases/AcquireHover.hpp"
 #include "phases/Grounded.hpp"
 #include "phases/Land.hpp"
+#include "phases/StartPosition.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -13,9 +13,6 @@
 #include <vector>
 
 namespace {
-
-// Above the ground cushion (~3 px) with room for an overshoot, below the usual coast height (~15 px).
-inline constexpr double kTargetPx = 8.0;
 
 std::string formatNum(double value) {
     char buf[64];
@@ -28,6 +25,7 @@ struct HoverTrimRecord {
     double uEq = 0.0;
     double uClimb = 0.0;
     VerticalDynamics vertical;
+    SettleReport settle;
     HoldReport hold;
 };
 
@@ -40,42 +38,29 @@ const char* hypothesisName(const HoldReport& hold) {
 
 void writeExperimentJson(const std::string& path, const HoverTrimRecord& record) {
     std::ofstream out(path, std::ios::binary);
+    const SettleReport& settle = record.settle;
     const HoldReport& hold = record.hold;
     out << "{\n  \"experiment\": \"hover_trim\",\n  \"outcome\": \"" << record.outcome.kindName()
         << "\",\n  \"hypothesis\": \"" << hypothesisName(hold) << "\",\n  \"uEq\": " << formatNum(record.uEq)
         << ",\n  \"uClimb\": " << formatNum(record.uClimb)
         << ",\n  \"kU\": " << formatNum(record.vertical.kU) << ",\n  \"kV\": " << formatNum(record.vertical.kV)
         << ",\n  \"kH\": " << formatNum(record.vertical.kH) << ",\n  \"verdict\": \""
-        << verdictText(hold.verdict) << "\",\n  \"startPx\": " << formatNum(hold.startPx)
-        << ",\n  \"targetPx\": " << formatNum(hold.targetPx) << ",\n  \"overshootPx\": " << formatNum(hold.overshootPx)
-        << ",\n  \"settleS\": " << formatNum(hold.settleS) << ",\n  \"hBelowPx\": " << formatNum(hold.minPx)
+        << verdictText(hold.verdict) << "\",\n  \"startPx\": " << formatNum(settle.startPx)
+        << ",\n  \"targetPx\": " << formatNum(hold.targetPx) << ",\n  \"overshootPx\": " << formatNum(settle.overshootPx)
+        << ",\n  \"settleS\": " << formatNum(settle.settleS) << ",\n  \"hBelowPx\": " << formatNum(hold.minPx)
         << ",\n  \"hAbovePx\": " << formatNum(hold.maxPx) << ",\n  \"spanPx\": " << formatNum(hold.maxPx - hold.minPx)
         << ",\n  \"holdThrottle\": " << formatNum(hold.holdThrottle)
         << ",\n  \"settled\": " << (hold.settled ? "true" : "false") << "\n}\n";
 }
 
-// Empty when the active model can drive this experiment.
-std::string missingCoefficients(const PlantModel& model) {
-    if (!(model.sticks().climbOutThrottle > 0.0) || !(model.sticks().stopClimbThrottle > 0.0)) {
-        return "climbOutThrottle and stopClimbThrottle required on the active model";
-    }
-    if (!(model.vertical().kU > 0.0) || !(model.vertical().kV > 0.0)) {
-        return "kU and kV required; vertical block missing on the active model";
-    }
-    if (!(model.vertical().kH > 0.0)) {
-        return "vertical.kH required on the active model";
-    }
-    return {};
-}
-
-std::string holdText(const HoldReport& hold, double uEq) {
+std::string holdText(const SettleReport& settle, const HoldReport& hold, double uEq) {
     return phaseText(
         "from %.2f px to %.1f px: overshoot %.2f px, settled %.1f s after arrival, last 5 s h %.2f..%.2f px, "
         "throttle %.0f (model u_eq %.0f)",
-        hold.startPx,
+        settle.startPx,
         hold.targetPx,
-        hold.overshootPx,
-        hold.settleS,
+        settle.overshootPx,
+        settle.settleS,
         hold.minPx,
         hold.maxPx,
         hold.holdThrottle,
@@ -92,7 +77,7 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
     Plant& plant = context.plant;
     const PlantModel& prior = plant.model();
     ExperimentResult result;
-    result.message = missingCoefficients(prior);
+    result.message = StartPosition::missingCoefficients(prior);
     if (!result.message.empty()) {
         return result;
     }
@@ -109,29 +94,31 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
         formatNum(record.vertical.kU).c_str(),
         formatNum(record.vertical.kV).c_str(),
         formatNum(record.vertical.kH).c_str(),
-        kTargetPx);
+        StartPosition::kHeightPx);
     std::fflush(stdout);
 
-    const uint16_t uEq = static_cast<uint16_t>(std::lround(record.uEq));
     Grounded grounded(plant);
-    AcquireHover hover(static_cast<uint16_t>(std::lround(record.uClimb)), uEq);
-    HoldProbe probe(hover, kTargetPx);
+    StartPosition start(plant);
+    HoldProbe probe(StartPosition::kHeightPx);
     std::vector<Phase*> phases = grounded.phases();
-    phases.push_back(&hover);
+    for (Phase* phase : start.phases()) {
+        phases.push_back(phase);
+    }
     phases.push_back(&probe);
-    Land land(uEq);
+    Land land(static_cast<uint16_t>(std::lround(record.uEq)));
 
     const std::string sessionDir = context.session.directory();
     record.outcome = runFlight(plant, phases, &land, context.journal);
     closeSession(context);
 
+    record.settle = start.settle.report();
     record.hold = probe.report();
     writeExperimentJson(sessionDir + "/experiment.json", record);
 
     result.ok = record.outcome.completed();
     result.message = std::string("hold on the model: ") + hypothesisName(record.hold);
     if (record.hold.verdict != HoldVerdict::None) {
-        result.message += std::string(", ") + verdictText(record.hold.verdict) + "\n  " + holdText(record.hold, record.uEq);
+        result.message += std::string(", ") + verdictText(record.hold.verdict) + "\n  " + holdText(record.settle, record.hold, record.uEq);
     }
     if (!record.outcome.completed()) {
         result.message += "\n  " + record.outcome.phase + ": " + record.outcome.message;

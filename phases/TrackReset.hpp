@@ -1,7 +1,7 @@
 #pragma once
 
 #include "flight/Phase.hpp"
-#include "io/TrackResetRequest.hpp"
+#include "io/TrackingRequest.hpp"
 
 #include <cstdint>
 #include <exception>
@@ -42,6 +42,6 @@ private:
     static constexpr uint64_t kApplyLimitUs = 2000000;
 
     Plant& plant_;
-    TrackResetRequest request_;
+    TrackingRequest request_{ TrackingRequest::Kind::Reset };
     bool sent_ = false;
 };

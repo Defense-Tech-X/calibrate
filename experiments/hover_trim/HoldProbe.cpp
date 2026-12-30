@@ -5,7 +5,6 @@
 
 namespace {
 
-inline constexpr double kTravelPxPerSecond = 1.5;
 inline constexpr uint64_t kHoldUs = 10000000;
 inline constexpr uint64_t kJudgeUs = 5000000;
 inline constexpr uint64_t kThrottleWindowUs = 2000000;
@@ -29,23 +28,18 @@ const char* verdictText(HoldVerdict verdict) {
 
 std::string HoldProbe::intent() const {
     return phaseText(
-        "move h_ref from the acquired height to %.1f px at %.1f px/s, hold it %.0f s with the model's hold law; "
-        "the hypothesis: h stays within +-%.1f px over the last %.0f s",
-        targetPx_,
-        kTravelPxPerSecond,
+        "hold %.1f px %.0f s with the model's hold law; the hypothesis: h stays within +-%.1f px over the last %.0f s",
+        report_.targetPx,
         kHoldUs / 1.0e6,
         kBandPx,
         kJudgeUs / 1.0e6);
 }
 
 PhaseStatus HoldProbe::tick(const PlantState& state, PlantCommand& command) {
-    follow(state, command);
-    if (arrivalUs_ == 0) {
-        return PhaseStatus::Running;
-    }
-    const uint64_t sinceArrivalUs = state.nowUs - arrivalUs_;
-    sample(state, sinceArrivalUs);
-    if (sinceArrivalUs < kHoldUs) {
+    command.vertical.mode = VerticalCommand::Mode::HoldHeight;
+    command.vertical.hRefPx = report_.targetPx;
+    sample(state);
+    if (elapsedUs(state) < kHoldUs) {
         return PhaseStatus::Running;
     }
     if (!judged_) {
@@ -55,9 +49,7 @@ PhaseStatus HoldProbe::tick(const PlantState& state, PlantCommand& command) {
     report_.holdThrottle = throttleCount_ > 0 ? throttleSum_ / throttleCount_ : 0.0;
     report_.settled = throttleCount_ > 0 && report_.maxPx - report_.minPx <= 2.0 * kBandPx;
     note(phaseText(
-        "overshoot %.2f px, settled %.1f s after arrival; last %.0f s h %.2f..%.2f px, throttle %.0f: %s",
-        report_.overshootPx,
-        report_.settleS,
+        "last %.0f s h %.2f..%.2f px, throttle %.0f: %s",
         kJudgeUs / 1.0e6,
         report_.minPx,
         report_.maxPx,
@@ -66,44 +58,18 @@ PhaseStatus HoldProbe::tick(const PlantState& state, PlantCommand& command) {
     return PhaseStatus::Done;
 }
 
-void HoldProbe::follow(const PlantState& state, PlantCommand& command) {
-    if (!ramp_) {
-        report_.startPx = hover_.hRefPx();
-        report_.targetPx = targetPx_;
-        ramp_.emplace(report_.startPx, targetPx_);
-        lastUs_ = state.nowUs;
-    }
-    ramp_->advance(state.nowUs - lastUs_, kTravelPxPerSecond);
-    lastUs_ = state.nowUs;
-    if (arrivalUs_ == 0 && ramp_->arrived()) {
-        arrivalUs_ = state.nowUs;
-        note(phaseText("h_ref reached %.2f px after %.1f s", targetPx_, elapsedUs(state) / 1.0e6));
-    }
-    command.vertical.mode = VerticalCommand::Mode::HoldHeight;
-    command.vertical.hRefPx = ramp_->heightPx();
-    command.vertical.vRefPxPerSecond = ramp_->ratePxPerSecond();
-}
-
-void HoldProbe::sample(const PlantState& state, uint64_t sinceArrivalUs) {
-    if (sinceArrivalUs >= kHoldUs - kThrottleWindowUs) {
+void HoldProbe::sample(const PlantState& state) {
+    if (elapsedUs(state) >= kHoldUs - kThrottleWindowUs) {
         throttleSum_ += state.stick.throttle;
         throttleCount_ += 1;
     }
-    if (!state.verticalUpdated || !state.vertical->heightValid) {
+    if (!state.verticalUpdated || !state.vertical->heightValid || elapsedUs(state) < kHoldUs - kJudgeUs) {
         return;
     }
     const double height = state.vertical->visualHeightPx;
-    const double awayFromStart = report_.targetPx >= report_.startPx ? height - targetPx_ : targetPx_ - height;
-    report_.overshootPx = std::max(report_.overshootPx, awayFromStart);
-    if (std::fabs(height - targetPx_) > kBandPx) {
-        report_.settleS = sinceArrivalUs / 1.0e6;
-    }
-    if (sinceArrivalUs < kHoldUs - kJudgeUs) {
-        return;
-    }
-    aboveRef_ = aboveRef_ || height > targetPx_;
-    belowRef_ = belowRef_ || height < targetPx_;
-    inBandAll_ = inBandAll_ && std::fabs(height - targetPx_) <= kBandPx;
+    aboveRef_ = aboveRef_ || height > report_.targetPx;
+    belowRef_ = belowRef_ || height < report_.targetPx;
+    inBandAll_ = inBandAll_ && std::fabs(height - report_.targetPx) <= kBandPx;
     report_.minPx = judged_ ? std::min(report_.minPx, height) : height;
     report_.maxPx = judged_ ? std::max(report_.maxPx, height) : height;
     judged_ = true;
