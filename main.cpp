@@ -9,10 +9,14 @@
 #include "io/Clock.hpp"
 #include "model/PlantModel.hpp"
 
+#include <charconv>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -21,18 +25,31 @@ constexpr const char* kSessionsRoot = "sessions";
 
 void printUsage() {
     std::printf(
-        "Usage: calibrate <experiment>\n"
+        "Usage: calibrate <experiment> [stick]\n"
         "Each run is one flight that checks the active model and records it; the model is never changed.\n"
         "  throttle_step  liftoff, climb, stop and descent on the stick alone; checks u_lift\n"
         "  hover_trim     take the start position and hold it 10 s on the hold law; checks the hold\n"
-        "  roll_step      from the start position hold the roll stick right, then as long left; records the way sideways\n"
+        "  roll_step      from the start position hold the roll stick right, then as long left; records the way sideways;\n"
+        "                 [stick] is how far from the center in counts, %u by default\n"
         "  pitch_step     the same with the pitch stick; records the way ahead\n"
         "  place_hold     go to places on each side and ahead, then keep the start place a minute; checks the hold\n"
         "  long_hold      keep one point of the air for 5 minutes; checks the hold\n"
-        "  blind_move     go to places on each side and ahead on the model's forecast alone; checks the forecast\n");
+        "  blind_move     go to places on each side and ahead on the model's forecast alone; checks the forecast\n",
+        TiltStepExperiment::kDefaultStickOffset);
 }
 
-std::unique_ptr<Experiment> makeExperiment(const std::string& name) {
+bool takesStick(std::string_view name) {
+    return name == "roll_step" || name == "pitch_step";
+}
+
+std::optional<uint16_t> parseStickOffset(std::string_view text) {
+    uint16_t offset = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), offset);
+    const bool whole = error == std::errc{} && end == text.data() + text.size();
+    return whole && offset > 0 && offset < kAxisCenter ? std::optional(offset) : std::nullopt;
+}
+
+std::unique_ptr<Experiment> makeExperiment(const std::string& name, uint16_t stickOffset) {
     if (name == "throttle_step") {
         return std::make_unique<ThrottleStepExperiment>();
     }
@@ -40,10 +57,10 @@ std::unique_ptr<Experiment> makeExperiment(const std::string& name) {
         return std::make_unique<HoverTrimExperiment>();
     }
     if (name == "roll_step") {
-        return std::make_unique<TiltStepExperiment>(HorizontalAxis::Sideways);
+        return std::make_unique<TiltStepExperiment>(HorizontalAxis::Sideways, stickOffset);
     }
     if (name == "pitch_step") {
-        return std::make_unique<TiltStepExperiment>(HorizontalAxis::Forward);
+        return std::make_unique<TiltStepExperiment>(HorizontalAxis::Forward, stickOffset);
     }
     if (name == "place_hold") {
         return std::make_unique<PlaceHoldExperiment>();
@@ -62,12 +79,11 @@ std::unique_ptr<Experiment> makeExperiment(const std::string& name) {
 // calibrate flies experiments that check the plant model against the drone and record the flights
 // for the offline analysis. It only reads the model. See ROADMAP.md for the plan.
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        printUsage();
-        return 1;
-    }
-    const std::string name = argv[1];
-    auto experiment = makeExperiment(name);
+    const std::string name = argc > 1 ? argv[1] : "";
+    const bool stickGiven = argc == 3 && takesStick(name);
+    const std::optional<uint16_t> stickOffset =
+        stickGiven ? parseStickOffset(argv[2]) : TiltStepExperiment::kDefaultStickOffset;
+    auto experiment = stickOffset && (argc == 2 || stickGiven) ? makeExperiment(name, *stickOffset) : nullptr;
     if (!experiment) {
         printUsage();
         return 1;

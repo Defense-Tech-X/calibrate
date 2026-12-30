@@ -30,7 +30,11 @@ Run from `D:\projects\bpla`. One run is one flight. Ctrl+C cuts the throttle and
 .\calibrate\out\debug\calibrate.exe place_hold
 ```
 
-The same way: `roll_step`, `pitch_step`, `blind_move`, `long_hold`.
+The same way: `roll_step`, `pitch_step`, `blind_move`, `long_hold`. `roll_step` and `pitch_step` take the stick offset from the center in counts, 512 by default:
+
+```powershell
+.\calibrate\out\debug\calibrate.exe roll_step 1024
+```
 
 Exit code 0: the flight went through all its phases; 2: it did not; 1: it did not start. Whether the hypothesis held is in the report, not in the exit code.
 
@@ -47,7 +51,7 @@ Experiments in the air then take the **start position** (`phases/StartPosition.h
 |---|---|---|
 | `throttle_step` | the stick alone, no hold law: up at 1000/s until the drone is seen lifting (a valid height, 1 px), out of the cushion to 5 px, down at 100/s until it descends, down to the ground | the model's \(u_{lift}\) is within 1000 counts below the throttle the drone was seen lifting at (it answers the stick late) |
 | `hover_trim` | the start position, held 10 s more on the hold law; land on the same law | the height stays within ±0.5 px of the target over the last 5 s |
-| `roll_step`, `pitch_step` | the start position, then the roll or pitch stick held 512 counts over the center for 4 s, neutral for 4 s, the same under it; land | equal holds bring the drone back, to within a quarter of the way it went first |
+| `roll_step`, `pitch_step` | the start position, then the roll or pitch stick held 512 counts (or as many as the command line says) over the center for 4 s, neutral for 4 s, the same under it; land | equal holds bring the drone back, to within a quarter of the way it went first |
 | `place_hold` | the start position, then on the hold law 8 px to the right, to the left and back, 6 px ahead and back, 4 s at each place, and a minute at the start; land | the drone stays within 1 px of the path and of the place |
 | `blind_move` | the start position, a move right and one ahead on the hold law, which teach the plant the px of the flight, then 8 px right, left and ahead on the model's forecast alone, each with a return on the hold law; land | the model alone brings the drone to within 1 px of the place |
 | `long_hold` | the start position, held for 5 minutes; land | the drone stays within 0.5 px of the point on all three axes |

@@ -10,7 +10,6 @@
 
 namespace {
 
-inline constexpr uint16_t kStickOffset = 512;
 // In 4 s of coast a drag of 0.3 1/s leaves 19 % of the way, a stronger one leaves less.
 inline constexpr double kReturnTolerance = 0.25;
 // A shorter way out is not told from the errors of the place.
@@ -48,14 +47,14 @@ std::string holdText(const StickHold& hold) {
 
 ExperimentResult TiltStepExperiment::run(ExperimentContext& context) {
     const PlantModel& model = context.plant.model();
-    StickHold over("stick_over", model, axis_, StickSide::Over, kStickOffset, StartPosition::kHeightPx);
-    StickHold under("stick_under", model, axis_, StickSide::Under, kStickOffset, StartPosition::kHeightPx);
+    StickHold over("stick_over", model, axis_, StickSide::Over, stickOffset_, StartPosition::kHeightPx);
+    StickHold under("stick_under", model, axis_, StickSide::Under, stickOffset_, StartPosition::kHeightPx);
     const FlownFromStart flown = flyFromStartPosition(context, name(), { &over, &under });
 
     const char* hypothesis = hypothesisName(over.report(), under.report());
     std::ofstream(flown.sessionDir + "/experiment.json", std::ios::binary)
         << "{\n  \"experiment\": \"" << name() << "\",\n  \"outcome\": \"" << flown.outcome.kindName()
-        << "\",\n  \"hypothesis\": \"" << hypothesis << "\",\n  \"stickOffset\": " << kStickOffset
+        << "\",\n  \"hypothesis\": \"" << hypothesis << "\",\n  \"stickOffset\": " << stickOffset_
         << ",\n  \"over\": " << holdJson(over.report()) << ",\n  \"under\": " << holdJson(under.report()) << "\n}\n";
 
     ExperimentResult result;
