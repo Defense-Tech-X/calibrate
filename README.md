@@ -14,7 +14,7 @@ Binaries: `out\debug\calibrate.exe`, `out\debug\replay.exe`.
 
 ## Run
 
-Start the stand by hand, each application in its own terminal: VelociDrone, `vision-host`, `vision-client` (and `observer` when needed). The virtual controller must be installed and started. **Check that MODE in the simulator's HUD is Angle:** the journal keeps the mode that was sent, not the one the simulator is in.
+Start the stand by hand, each application in its own terminal: VelociDrone, `vision-host`, `vision-client` (and `observer` when needed). The virtual controller must be installed and started. **Check that MODE in the simulator's HUD is Angle:** the journal keeps the mode that was sent, not the one the simulator is in. **Keep the simulator's window active until the landing:** without focus it ignores the stick and flies on with the last throttle.
 
 Run from `D:\projects\bpla`. One run is one flight. Ctrl+C cuts the throttle and stops.
 
@@ -38,7 +38,10 @@ Exit code 0: the flight went through all its phases; 2: it did not; 1: it did no
 
 Each one starts grounded: 3 s of throttle 0 and centered sticks (arm the craft), a vision track reset, then a still point cloud for 1 s.
 
-Experiments in the air then take the **start position** (`phases/StartPosition.hpp`): climb at \(u_{climb}\), coast at \(u_{eq}\) for 4 s, move to 8 px at 1.5 px/s and hold it until the height, smoothed over 0.1 s, has stayed within ±0.5 px for 2 s. The picture there becomes the reference of vision's points and of all motion channels (`AnchorScene`, see `plant/README.md`). It takes about 12-18 s from the liftoff; not settled within 20 s, the flight lands.
+Experiments in the air then take the **start position** (`phases/StartPosition.hpp`): a takeoff, then 8 px held until the height, smoothed over 0.1 s, has stayed within ±0.5 px for 2 s. The picture there becomes the reference of vision's points and of all motion channels (`AnchorScene`, see `plant/README.md`). Not settled within 20 s, the flight lands. The takeoff depends on the experiment:
+
+- **straight to 8 px** (`ClimbToHeight`), all the horizontal experiments: climb at \(u_{climb}\) until the model's coast \(v/k_v\) reaches 8 px, then follow that coast on the hold law. The start position is ready 6 s after the first height is seen;
+- **climb and coast** (`AcquireHover`), `hover_trim`: climb at \(u_{climb}\) for 1 s after the first height, coast at \(u_{eq}\) for 4 s, up to about 24 px, then come down to 8 px at 1.5 px/s. It takes about 19 s.
 
 | Experiment | Flight | Hypothesis |
 |---|---|---|
@@ -70,8 +73,8 @@ Before the recording is analysed, the person who watched the flight says whether
 ```
 main.cpp, Experiment.*      one run: load the model, open the channels, fly, report
 flight/                     Phase, runFlight (phases in order, then the landing), VisionGuard
-phases/                     shared phases: NeutralHold, TrackReset, VerifyStill, Grounded, AcquireHover, SettleAtHeight, AnchorScene,
-                            StartPosition, HeightRamp, HorizontalPath, MoveAndHold, Land
+phases/                     shared phases: NeutralHold, TrackReset, VerifyStill, Grounded, Takeoff (AcquireHover, ClimbToHeight),
+                            SettleAtHeight, AnchorScene, StartPosition, HeightRamp, HorizontalPath, MoveAndHold, Land
 experiments/throttle_step/  LiftRamp, ClimbOut, StopRamp, Descend
 experiments/hover_trim/     HoldProbe
 experiments/tilt_step/      roll_step and pitch_step: StickHold

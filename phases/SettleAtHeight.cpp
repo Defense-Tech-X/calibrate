@@ -16,7 +16,7 @@ inline constexpr double kSmoothingS = 0.1;
 
 std::string SettleAtHeight::intent() const {
     return phaseText(
-        "move h_ref from the acquired height to %.1f px at %.1f px/s and hold it on the hold law until the height, "
+        "move h_ref from the takeoff's height to %.1f px at %.1f px/s and hold it on the hold law until the height, "
         "smoothed over %.1f s, has stayed within +-%.1f px for %.0f s",
         targetPx_,
         kTravelPxPerSecond,
@@ -51,7 +51,7 @@ PhaseStatus SettleAtHeight::tick(const PlantState& state, PlantCommand& command)
 
 void SettleAtHeight::follow(const PlantState& state, PlantCommand& command) {
     if (!ramp_) {
-        report_.startPx = hover_.hRefPx();
+        report_.startPx = takeoff_.hRefPx();
         report_.targetPx = targetPx_;
         ramp_.emplace(report_.startPx, targetPx_);
         lastUs_ = state.nowUs;

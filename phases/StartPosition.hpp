@@ -1,28 +1,23 @@
 #pragma once
 
-#include "phases/AcquireHover.hpp"
 #include "phases/AnchorScene.hpp"
 #include "phases/SettleAtHeight.hpp"
+#include "phases/Takeoff.hpp"
 
-#include <cmath>
 #include <string>
 #include <vector>
 
 // Precondition "start position": the drone hangs steadily at kHeightPx and all motion channels are
-// measured from there. Every experiment that starts in the air takes it from "grounded" with these
-// phases and goes on holding kHeightPx.
+// measured from there. Every experiment that starts in the air takes it from "grounded" with a
+// takeoff of its choice and these phases, and goes on holding kHeightPx.
 struct StartPosition {
     // Above the ground cushion (~3 px) with room for an overshoot, below the usual coast height (~15 px).
     static constexpr double kHeightPx = 8.0;
 
-    explicit StartPosition(Plant& plant)
-        : acquire(
-              static_cast<uint16_t>(std::lround(plant.model().sticks().climbOutThrottle)),
-              static_cast<uint16_t>(std::lround(plant.model().sticks().stopClimbThrottle))),
-          settle(acquire, kHeightPx),
-          anchor(plant, kHeightPx) {}
+    StartPosition(Plant& plant, Takeoff& takeoff)
+        : takeoff(takeoff), settle(takeoff, kHeightPx), anchor(plant, kHeightPx) {}
 
-    std::vector<Phase*> phases() { return { &acquire, &settle, &anchor }; }
+    std::vector<Phase*> phases() { return { &takeoff, &settle, &anchor }; }
 
     // Empty when the model can take the drone there and hold it.
     static std::string missingCoefficients(const PlantModel& model) {
@@ -35,7 +30,7 @@ struct StartPosition {
         return {};
     }
 
-    AcquireHover acquire;
+    Takeoff& takeoff;
     SettleAtHeight settle;
     AnchorScene anchor;
 };

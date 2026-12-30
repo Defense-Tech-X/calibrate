@@ -1,8 +1,8 @@
 #pragma once
 
 #include "flight/Phase.hpp"
-#include "phases/AcquireHover.hpp"
 #include "phases/HeightRamp.hpp"
+#include "phases/Takeoff.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -18,11 +18,11 @@ struct SettleReport {
     double settleS = 0.0;
 };
 
-// From the acquired hover height the reference travels to the target at a fixed speed, then the
+// From the height the takeoff ended at the reference travels to the target at a fixed speed, then the
 // model's hold law keeps it there. Done once the smoothed height has stayed in the band long enough.
 class SettleAtHeight : public Phase {
 public:
-    SettleAtHeight(const AcquireHover& hover, double targetPx) : hover_(hover), targetPx_(targetPx) {}
+    SettleAtHeight(const Takeoff& takeoff, double targetPx) : takeoff_(takeoff), targetPx_(targetPx) {}
 
     const char* name() const override { return "settle"; }
     std::string intent() const override;
@@ -35,7 +35,7 @@ private:
     void smoothHeight(const VisualChannelReport& vertical);
     void watchBand(uint64_t nowUs);
 
-    const AcquireHover& hover_;
+    const Takeoff& takeoff_;
     double targetPx_;
     std::optional<HeightRamp> ramp_;
     uint64_t lastUs_ = 0;

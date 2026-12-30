@@ -2,6 +2,7 @@
 
 #include "experiments/hover_trim/HoldProbe.hpp"
 #include "flight/FlightRunner.hpp"
+#include "phases/AcquireHover.hpp"
 #include "phases/Grounded.hpp"
 #include "phases/Land.hpp"
 #include "phases/StartPosition.hpp"
@@ -98,7 +99,9 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
     std::fflush(stdout);
 
     Grounded grounded(plant);
-    StartPosition start(plant);
+    AcquireHover acquire(
+        static_cast<uint16_t>(std::lround(record.uClimb)), static_cast<uint16_t>(std::lround(record.uEq)));
+    StartPosition start(plant, acquire);
     HoldProbe probe(StartPosition::kHeightPx);
     std::vector<Phase*> phases = grounded.phases();
     for (Phase* phase : start.phases()) {

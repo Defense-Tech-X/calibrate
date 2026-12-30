@@ -1,5 +1,6 @@
 #include "experiments/FromStartPosition.hpp"
 
+#include "phases/ClimbToHeight.hpp"
 #include "phases/Grounded.hpp"
 #include "phases/Land.hpp"
 #include "phases/StartPosition.hpp"
@@ -16,7 +17,11 @@ FlownFromStart flyFromStartPosition(
     }
     openSession(context, experiment);
     Grounded grounded(plant);
-    StartPosition start(plant);
+    ClimbToHeight climb(
+        static_cast<uint16_t>(std::lround(plant.model().sticks().climbOutThrottle)),
+        plant.model().vertical().kV,
+        StartPosition::kHeightPx);
+    StartPosition start(plant, climb);
     Land land(static_cast<uint16_t>(std::lround(plant.model().sticks().stopClimbThrottle)));
     std::vector<Phase*> flight = grounded.phases();
     for (Phase* phase : start.phases()) {

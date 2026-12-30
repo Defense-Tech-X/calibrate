@@ -19,6 +19,7 @@ add_executable(calibrate
     flight/FlightRunner.cpp
     flight/VisionGuard.cpp
     phases/AcquireHover.cpp
+    phases/ClimbToHeight.cpp
     phases/SettleAtHeight.cpp
     phases/Land.cpp
     phases/MoveAndHold.cpp
