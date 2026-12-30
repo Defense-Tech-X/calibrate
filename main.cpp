@@ -17,18 +17,17 @@ constexpr const char* kSessionsRoot = "sessions";
 
 void printUsage() {
     std::printf(
-        "Usage: calibrate <experiment> [--restart]\n"
-        "Vertical channel (run in order):\n"
-        "  throttle_step  1) one experiment of the liftoff throttle u_lift search (1000, then 100/s);\n"
-        "                    --restart archives the search next to the model and starts a fresh one\n"
-        "  hover_trim     2) test active-model k_h: move to 8 px, hold 10 s\n");
+        "Usage: calibrate <experiment>\n"
+        "Each run is one flight that checks the active model and records it; the model is never changed.\n"
+        "  throttle_step  liftoff, climb, stop and descent on the stick alone; checks u_lift\n"
+        "  hover_trim     move to 8 px and hold 10 s on the hold law; checks the hold\n");
 }
 
-std::unique_ptr<Experiment> makeExperiment(const std::string& name, bool restart) {
+std::unique_ptr<Experiment> makeExperiment(const std::string& name) {
     if (name == "throttle_step") {
-        return std::make_unique<ThrottleStepExperiment>(restart);
+        return std::make_unique<ThrottleStepExperiment>();
     }
-    if (name == "hover_trim" && !restart) {
+    if (name == "hover_trim") {
         return std::make_unique<HoverTrimExperiment>();
     }
     return nullptr;
@@ -36,24 +35,22 @@ std::unique_ptr<Experiment> makeExperiment(const std::string& name, bool restart
 
 } // namespace
 
-// calibrate grows the plant model one coefficient at a time from the vision point cloud
-// and the stick commands actually sent. See ROADMAP.md for the plan.
+// calibrate flies experiments that check the plant model against the drone and record the flights
+// for the offline analysis. It only reads the model. See ROADMAP.md for the plan.
 int main(int argc, char** argv) {
-    const bool restart = argc == 3 && std::string(argv[2]) == "--restart";
-    if (argc < 2 || (argc == 3 && !restart) || argc > 3) {
+    if (argc != 2) {
         printUsage();
         return 1;
     }
     const std::string name = argv[1];
-    auto experiment = makeExperiment(name, restart);
+    auto experiment = makeExperiment(name);
     if (!experiment) {
         printUsage();
         return 1;
     }
 
-    const std::string activePath = PlantModel::defaultActivePath();
     PlantModel model;
-    model.load(activePath);
+    model.load(PlantModel::defaultActivePath());
 
     JournalWriter journal;
     Plant plant(model);
@@ -64,7 +61,7 @@ int main(int argc, char** argv) {
         plant.open();
         std::printf("calibrate: channels ready, starting %s (Ctrl+C parks throttle and stops)\n", name.c_str());
         std::fflush(stdout);
-        ExperimentContext context{ plant, session, journal, qpcNowUs(), kSessionsRoot, activePath };
+        ExperimentContext context{ plant, session, journal, qpcNowUs(), kSessionsRoot };
         const ExperimentResult result = experiment->run(context);
         std::printf("%s: %s\n", experiment->name(), result.message.c_str());
         std::fflush(stdout);

@@ -7,9 +7,10 @@
 #include <cstdint>
 #include <optional>
 
-enum class KhVerdict { None, Accept, Increase, Decrease };
+// How the height behaved in the judged window against the band around the target.
+enum class HoldVerdict { None, InBand, OneSided, Oscillating };
 
-const char* verdictAdvice(KhVerdict verdict);
+const char* verdictText(HoldVerdict verdict);
 
 // What the hold showed. Times are from the moment the reference reached the target.
 struct HoldReport {
@@ -26,11 +27,12 @@ struct HoldReport {
     // the drone has settled (the judged window no wider than the band).
     double holdThrottle = 0.0;
     bool settled = false;
-    KhVerdict verdict = KhVerdict::None;
+    HoldVerdict verdict = HoldVerdict::None;
 };
 
 // From the acquired hover height the reference travels to the target height at a fixed speed,
-// then the model's hold law keeps it there. kH is judged on the end of the hold, when the arrival is over.
+// then the model's hold law keeps it there. The hold is judged on its
+// end, when the arrival is over.
 class HoldProbe : public Phase {
 public:
     HoldProbe(const AcquireHover& hover, double targetPx) : hover_(hover), targetPx_(targetPx) {}
@@ -44,7 +46,7 @@ public:
 private:
     void follow(const PlantState& state, PlantCommand& command);
     void sample(const PlantState& state, uint64_t sinceArrivalUs);
-    KhVerdict judge() const;
+    HoldVerdict judge() const;
 
     const AcquireHover& hover_;
     double targetPx_;

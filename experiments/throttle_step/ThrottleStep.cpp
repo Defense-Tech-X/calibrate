@@ -3,71 +3,79 @@
 #include "experiments/throttle_step/ClimbOut.hpp"
 #include "experiments/throttle_step/Descend.hpp"
 #include "experiments/throttle_step/LiftRamp.hpp"
-#include "experiments/throttle_step/LiftSearch.hpp"
-#include "experiments/throttle_step/SearchFiles.hpp"
+#include "experiments/throttle_step/StopRamp.hpp"
 #include "flight/FlightRunner.hpp"
 #include "phases/Grounded.hpp"
 
-#include <cmath>
-#include <cstdio>
+#include <fstream>
 #include <string>
 #include <vector>
 
 namespace {
 
-struct FlownExperiment {
+struct ThrottleStepRecord {
     FlightOutcome outcome;
-    std::string sessionDir;
+    double modelLift = 0.0;
+    double modelEq = 0.0;
+    LiftSeen lift;
+    uint16_t liftRegionStart = 0;
+    uint16_t climbOutThrottle = 0;
+    ClimbStop stop;
+    bool touchdown = false;
+
+    bool liftConfirmed() const {
+        return lift.seen && modelLift >= liftRegionStart && modelLift <= lift.throttle;
+    }
 };
 
-FlownExperiment flyExperiment(ExperimentContext& context, const char* experiment, ExperimentRecord& record) {
-    openSession(context, experiment);
-    const std::string sessionDir = context.session.directory();
-    Grounded grounded(context.plant);
-    LiftRamp lift(record.legs);
-    ClimbOut climb(lift);
-    StopRamp stop(lift);
-    Descend descend(stop);
-    std::vector<Phase*> phases = grounded.phases();
-    phases.insert(phases.end(), { &lift, &climb, &stop, &descend });
-    const FlightOutcome outcome = runFlight(context.plant, phases, nullptr, context.journal);
-    closeSession(context);
-    record.outcome = outcome.kindName();
-    record.seen = lift.seen();
-    record.climbOutThrottle = climb.throttle();
-    record.stop = stop.seen();
-    record.touchdown = descend.touchdownSeen();
-    return { outcome, sessionDir };
+const char* hypothesisName(const ThrottleStepRecord& record) {
+    if (!record.lift.seen) {
+        return "not tested";
+    }
+    return record.liftConfirmed() ? "confirmed" : "refuted";
 }
 
-std::string answerText(const ExperimentRecord& record, double ownSpeed) {
-    const LiftSeen& seen = record.seen;
-    std::string text = phaseText(
-        "experiment %d: seen lifting at thr=%u on %.0f/s, so it lifts within [%u, %u]",
-        record.experiment,
-        seen.throttle,
-        seen.countsPerSecond,
-        regionStart(seen.throttle, seen.countsPerSecond),
-        seen.throttle);
+const char* jsonBool(bool value) {
+    return value ? "true" : "false";
+}
+
+void writeExperimentJson(const std::string& path, const ThrottleStepRecord& record) {
+    std::ofstream out(path, std::ios::binary);
     const ClimbStop& stop = record.stop;
-    text += phaseText(
-        "\n  out of the cushion at thr=%u; the climb stopped at thr=%u (h=%.1f px); going down at thr=%u; %s",
-        record.climbOutThrottle,
-        stop.apexThrottle,
-        stop.apexPx,
-        stop.descentThrottle,
-        record.touchdown ? "touchdown" : "no touchdown seen");
-    if (seen.countsPerSecond != ownSpeed) {
+    out << "{\n  \"experiment\": \"throttle_step\",\n  \"outcome\": \"" << record.outcome.kindName()
+        << "\",\n  \"hypothesis\": \"" << hypothesisName(record) << "\",\n  \"model\": { \"uLift\": " << record.modelLift
+        << ", \"uEq\": " << record.modelEq << " },\n  \"lift\": { \"seen\": " << jsonBool(record.lift.seen)
+        << ", \"throttle\": " << record.lift.throttle << ", \"regionStart\": " << record.liftRegionStart
+        << " },\n  \"climbOutThrottle\": " << record.climbOutThrottle << ",\n  \"stop\": { \"apexSeen\": "
+        << jsonBool(stop.apexSeen) << ", \"apexThrottle\": " << stop.apexThrottle << ", \"apexPx\": " << stop.apexPx
+        << ", \"descentSeen\": " << jsonBool(stop.descentSeen) << ", \"descentThrottle\": " << stop.descentThrottle
+        << " },\n  \"touchdown\": " << jsonBool(record.touchdown) << "\n}\n";
+}
+
+std::string reportText(const ThrottleStepRecord& record) {
+    std::string text = phaseText("model u_lift %.0f: %s", record.modelLift, hypothesisName(record));
+    if (record.lift.seen) {
         text += phaseText(
-            "\n  warning: it lifted before this experiment's own %.0f/s: the region start before it was too high", ownSpeed);
+            "; seen lifting at thr=%u, so it lifts within [%u, %u]",
+            record.lift.throttle,
+            record.liftRegionStart,
+            record.lift.throttle);
+    }
+    if (record.stop.descentSeen) {
+        text += phaseText(
+            "\n  out of the cushion at thr=%u; the climb stopped at thr=%u (h=%.1f px; model u_eq %.0f); going down at "
+            "thr=%u; %s",
+            record.climbOutThrottle,
+            record.stop.apexThrottle,
+            record.stop.apexPx,
+            record.modelEq,
+            record.stop.descentThrottle,
+            record.touchdown ? "touchdown" : "no touchdown seen");
+    }
+    if (!record.outcome.completed()) {
+        text += "\n  " + record.outcome.phase + ": " + record.outcome.message;
     }
     return text;
-}
-
-// Only u_lift: u_eq comes from the model fitted over recorded flights (analysis/model_check.py).
-StickCalibration withLiftoff(StickCalibration sticks, const LiftSearch& search) {
-    sticks.liftoffThrottle = std::round(liftoffThrottle(search));
-    return sticks;
 }
 
 } // namespace
@@ -77,46 +85,28 @@ const char* ThrottleStepExperiment::name() const {
 }
 
 ExperimentResult ThrottleStepExperiment::run(ExperimentContext& context) {
-    const SearchFiles files = searchFilesNextTo(context.activeModelPath);
-    if (restartSearch_) {
-        archiveSearch(files, context.sessionId);
-    }
-    LiftSearch search = loadSearch(files.state);
-    ExperimentResult result;
-    result.model = context.plant.model();
-    if (searchFinished(search)) {
-        result.ok = true;
-        result.message = phaseText(
-            "the search is finished with u_lift %.0f; --restart starts a new one", liftoffThrottle(search));
-        return result;
-    }
+    openSession(context, name());
+    const std::string sessionDir = context.session.directory();
 
-    ExperimentRecord record;
-    record.sessionId = context.sessionId;
-    record.experiment = static_cast<int>(search.answers.size()) + 1;
-    record.legs = planNextExperiment(search);
-    const double ownSpeed = record.legs.back().countsPerSecond;
-    std::printf("throttle_step: experiment %d of %zu, %s\n", record.experiment, kExperimentCount, LiftRamp(record.legs).intent().c_str());
-    std::fflush(stdout);
+    Grounded grounded(context.plant);
+    LiftRamp lift;
+    ClimbOut climb(lift);
+    StopRamp stop(lift);
+    Descend descend(stop);
+    std::vector<Phase*> phases = grounded.phases();
+    phases.insert(phases.end(), { &lift, &climb, &stop, &descend });
 
-    const auto [outcome, sessionDir] = flyExperiment(context, name(), record);
+    ThrottleStepRecord record;
+    record.modelLift = context.plant.model().sticks().liftoffThrottle;
+    record.modelEq = context.plant.model().sticks().stopClimbThrottle;
+    record.outcome = runFlight(context.plant, phases, nullptr, context.journal);
+    closeSession(context);
+    record.lift = lift.seen();
+    record.liftRegionStart = lift.regionStart();
+    record.climbOutThrottle = climb.throttle();
+    record.stop = stop.seen();
+    record.touchdown = descend.touchdownSeen();
+    writeExperimentJson(sessionDir + "/experiment.json", record);
 
-    result.ok = outcome.completed();
-    bool finished = false;
-    if (result.ok) {
-        search.answers.push_back(record.seen.throttle);
-        saveSearch(files.state, search);
-        result.message = answerText(record, ownSpeed);
-        finished = searchFinished(search);
-        if (finished) {
-            result.model.setSticks(withLiftoff(result.model.sticks(), search));
-            result.message += phaseText("\n  the search is finished: u_lift %.0f goes into the model", liftoffThrottle(search));
-        }
-    } else {
-        result.message = outcome.phase + ": " + outcome.message + " (no answer, the experiment repeats)";
-    }
-    writeText(sessionDir + "/experiment.json", recordJson(record) + "\n", false);
-    writeText(files.history, recordJson(record) + "\n", true);
-    saveDraftModel(result.model, sessionDir, context.activeModelPath, finished);
-    return result;
+    return { record.outcome.completed(), reportText(record) };
 }

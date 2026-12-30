@@ -25,8 +25,6 @@ add_executable(calibrate
     experiments/throttle_step/ClimbOut.cpp
     experiments/throttle_step/StopRamp.cpp
     experiments/throttle_step/Descend.cpp
-    experiments/throttle_step/LiftSearch.cpp
-    experiments/throttle_step/SearchFiles.cpp
     experiments/hover_trim/HoverTrim.cpp
     experiments/hover_trim/HoldProbe.cpp
 )

@@ -13,15 +13,15 @@ inline constexpr double kBandPx = 0.5;
 
 } // namespace
 
-const char* verdictAdvice(KhVerdict verdict) {
+const char* verdictText(HoldVerdict verdict) {
     switch (verdict) {
-    case KhVerdict::Accept:
-        return "stayed inside +-0.5 px of the target, this k_h is good";
-    case KhVerdict::Increase:
-        return "stayed off the band on one side of the target, increase k_h and restart the test";
-    case KhVerdict::Decrease:
-        return "left the band and crossed the target (oscillation), decrease k_h and restart the test";
-    case KhVerdict::None:
+    case HoldVerdict::InBand:
+        return "stayed inside +-0.5 px of the target";
+    case HoldVerdict::OneSided:
+        return "left +-0.5 px on one side of the target";
+    case HoldVerdict::Oscillating:
+        return "left +-0.5 px and crossed the target (oscillation)";
+    case HoldVerdict::None:
         break;
     }
     return "no verdict";
@@ -30,7 +30,7 @@ const char* verdictAdvice(KhVerdict verdict) {
 std::string HoldProbe::intent() const {
     return phaseText(
         "move h_ref from the acquired height to %.1f px at %.1f px/s, hold it %.0f s with the model's hold law; "
-        "k_h passes if h stays within +-%.1f px over the last %.0f s",
+        "the hypothesis: h stays within +-%.1f px over the last %.0f s",
         targetPx_,
         kTravelPxPerSecond,
         kHoldUs / 1.0e6,
@@ -62,7 +62,7 @@ PhaseStatus HoldProbe::tick(const PlantState& state, PlantCommand& command) {
         report_.minPx,
         report_.maxPx,
         report_.holdThrottle,
-        verdictAdvice(report_.verdict)));
+        verdictText(report_.verdict)));
     return PhaseStatus::Done;
 }
 
@@ -109,9 +109,9 @@ void HoldProbe::sample(const PlantState& state, uint64_t sinceArrivalUs) {
     judged_ = true;
 }
 
-KhVerdict HoldProbe::judge() const {
+HoldVerdict HoldProbe::judge() const {
     if (inBandAll_) {
-        return KhVerdict::Accept;
+        return HoldVerdict::InBand;
     }
-    return aboveRef_ && belowRef_ ? KhVerdict::Decrease : KhVerdict::Increase;
+    return aboveRef_ && belowRef_ ? HoldVerdict::Oscillating : HoldVerdict::OneSided;
 }

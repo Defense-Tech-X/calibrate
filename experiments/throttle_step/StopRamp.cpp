@@ -1,7 +1,5 @@
 #include "experiments/throttle_step/StopRamp.hpp"
 
-#include "experiments/throttle_step/LiftSearch.hpp"
-
 std::string StopRamp::intent() const {
     return phaseText(
         "drop to the start of the liftoff region, then lower at %.0f/s until h stays %.1f px under the highest h for "
@@ -13,7 +11,7 @@ std::string StopRamp::intent() const {
 
 void StopRamp::start(uint64_t nowUs) {
     Phase::start(nowUs);
-    startThrottle_ = regionStart(lift_.seen().throttle, lift_.seen().countsPerSecond);
+    startThrottle_ = lift_.regionStart();
     throttle_ = startThrottle_;
 }
 

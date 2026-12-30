@@ -24,25 +24,29 @@ std::string formatNum(double value) {
 }
 
 struct HoverTrimRecord {
-    bool ok = false;
-    bool probed = false;
+    FlightOutcome outcome;
     double uEq = 0.0;
     double uClimb = 0.0;
     VerticalDynamics vertical;
     HoldReport hold;
 };
 
+const char* hypothesisName(const HoldReport& hold) {
+    if (hold.verdict == HoldVerdict::None) {
+        return "not tested";
+    }
+    return hold.verdict == HoldVerdict::InBand ? "confirmed" : "refuted";
+}
+
 void writeExperimentJson(const std::string& path, const HoverTrimRecord& record) {
     std::ofstream out(path, std::ios::binary);
-    if (!out) {
-        return;
-    }
     const HoldReport& hold = record.hold;
-    out << "{\n  \"experiment\": \"hover_trim\",\n  \"status\": \"" << (record.ok ? "OK" : "INCOMPLETE")
-        << "\",\n  \"uEq\": " << formatNum(record.uEq) << ",\n  \"uClimb\": " << formatNum(record.uClimb)
+    out << "{\n  \"experiment\": \"hover_trim\",\n  \"outcome\": \"" << record.outcome.kindName()
+        << "\",\n  \"hypothesis\": \"" << hypothesisName(hold) << "\",\n  \"uEq\": " << formatNum(record.uEq)
+        << ",\n  \"uClimb\": " << formatNum(record.uClimb)
         << ",\n  \"kU\": " << formatNum(record.vertical.kU) << ",\n  \"kV\": " << formatNum(record.vertical.kV)
         << ",\n  \"kH\": " << formatNum(record.vertical.kH) << ",\n  \"verdict\": \""
-        << (record.probed ? verdictAdvice(hold.verdict) : "no hold") << "\",\n  \"startPx\": " << formatNum(hold.startPx)
+        << verdictText(hold.verdict) << "\",\n  \"startPx\": " << formatNum(hold.startPx)
         << ",\n  \"targetPx\": " << formatNum(hold.targetPx) << ",\n  \"overshootPx\": " << formatNum(hold.overshootPx)
         << ",\n  \"settleS\": " << formatNum(hold.settleS) << ",\n  \"hBelowPx\": " << formatNum(hold.minPx)
         << ",\n  \"hAbovePx\": " << formatNum(hold.maxPx) << ",\n  \"spanPx\": " << formatNum(hold.maxPx - hold.minPx)
@@ -53,7 +57,7 @@ void writeExperimentJson(const std::string& path, const HoverTrimRecord& record)
 // Empty when the active model can drive this experiment.
 std::string missingCoefficients(const PlantModel& model) {
     if (!(model.sticks().climbOutThrottle > 0.0) || !(model.sticks().stopClimbThrottle > 0.0)) {
-        return "climbOutThrottle and stopClimbThrottle (analysis/model_check.py) required, both written by hand";
+        return "climbOutThrottle and stopClimbThrottle required on the active model";
     }
     if (!(model.vertical().kU > 0.0) || !(model.vertical().kV > 0.0)) {
         return "kU and kV required; vertical block missing on the active model";
@@ -64,17 +68,18 @@ std::string missingCoefficients(const PlantModel& model) {
     return {};
 }
 
-std::string holdText(const HoldReport& hold) {
+std::string holdText(const HoldReport& hold, double uEq) {
     return phaseText(
         "from %.2f px to %.1f px: overshoot %.2f px, settled %.1f s after arrival, last 5 s h %.2f..%.2f px, "
-        "throttle %.0f",
+        "throttle %.0f (model u_eq %.0f)",
         hold.startPx,
         hold.targetPx,
         hold.overshootPx,
         hold.settleS,
         hold.minPx,
         hold.maxPx,
-        hold.holdThrottle);
+        hold.holdThrottle,
+        uEq);
 }
 
 } // namespace
@@ -99,7 +104,7 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
 
     openSession(context, name());
     std::printf(
-        "hover_trim: u = uEq - (kH/kU)*(h-hRef) - (kV/kU)*(v-vRef); uEq=%s kU=%s kV=%s kH=%s, hold at %.0f px\n",
+        "hover_trim: u = uEq - d/kU - (kH/kU)*(h-hRef) - (kV/kU)*(v-vRef); uEq=%s kU=%s kV=%s kH=%s, hold at %.0f px\n",
         formatNum(record.uEq).c_str(),
         formatNum(record.vertical.kU).c_str(),
         formatNum(record.vertical.kV).c_str(),
@@ -117,23 +122,19 @@ ExperimentResult HoverTrimExperiment::run(ExperimentContext& context) {
     Land land(uEq);
 
     const std::string sessionDir = context.session.directory();
-    const FlightOutcome outcome = runFlight(plant, phases, &land, context.journal);
+    record.outcome = runFlight(plant, phases, &land, context.journal);
     closeSession(context);
 
     record.hold = probe.report();
-    record.probed = record.hold.verdict != KhVerdict::None;
-    record.ok = outcome.completed() && record.hold.verdict == KhVerdict::Accept;
     writeExperimentJson(sessionDir + "/experiment.json", record);
 
-    result.ok = record.ok;
-    result.model = prior;
-    if (record.probed) {
-        result.message = "kH=" + formatNum(record.vertical.kH) + ": " + verdictAdvice(record.hold.verdict) + "\n  " +
-            holdText(record.hold);
+    result.ok = record.outcome.completed();
+    result.message = std::string("hold on the model: ") + hypothesisName(record.hold);
+    if (record.hold.verdict != HoldVerdict::None) {
+        result.message += std::string(", ") + verdictText(record.hold.verdict) + "\n  " + holdText(record.hold, record.uEq);
     }
-    saveDraftModel(result.model, sessionDir, context.activeModelPath, result.ok);
-    if (!outcome.completed()) {
-        result.message += (result.message.empty() ? "" : "\n  ") + outcome.phase + ": " + outcome.message;
+    if (!record.outcome.completed()) {
+        result.message += "\n  " + record.outcome.phase + ": " + record.outcome.message;
     }
     return result;
 }
