@@ -1,5 +1,6 @@
 #include "flight/FlightRunner.hpp"
 
+#include "flight/CrashGuard.hpp"
 #include "flight/VisionGuard.hpp"
 
 #include "io/Clock.hpp"
@@ -48,6 +49,10 @@ void printStatus(const Phase& phase, const PlantState& state) {
     std::fflush(stdout);
 }
 
+std::string nameOf(const Phase* phase) {
+    return phase != nullptr ? phase->name() : "";
+}
+
 JournalOutcome journalOutcome(FlightOutcome::Kind kind) {
     switch (kind) {
     case FlightOutcome::Kind::Completed:
@@ -71,28 +76,34 @@ FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Phase* 
     bool finished = false;
     uint64_t lastStatusUs = 0;
     VisionGuard vision;
+    CrashGuard crash;
     FlightSignal signal;
+
+    const auto present = [&] { return current < phases.size() ? phases[current] : landing; };
+    const auto inTheAir = [&] { return present() != nullptr && !present()->bringsToGround(); };
 
     signal.begin(plant.flightId());
     journal.flightStart(qpcNowUs(), plant.flightId());
     plant.run([&](const PlantState& state, PlantCommand& command) {
-        if (!vision.healthy(state)) {
+        const bool seeing = vision.healthy(state);
+        if (!seeing || (inTheAir() && !crash.healthy(state))) {
+            const std::string& problem = seeing ? crash.problem() : vision.problem();
             outcome.kind = FlightOutcome::Kind::Failed;
-            outcome.phase = current < phases.size() ? phases[current]->name() : (landing != nullptr ? landing->name() : "");
-            outcome.message = vision.problem();
-            journal.event(state.nowUs, vision.problem());
-            std::printf("%s; throttle cut\n", vision.problem().c_str());
+            outcome.phase = nameOf(present());
+            outcome.message = problem;
+            journal.event(state.nowUs, problem);
+            std::printf("%s; throttle cut\n", problem.c_str());
             std::fflush(stdout);
             finished = true;
             return false;
         }
         while (true) {
-            const bool landingNow = current >= phases.size();
-            if (landingNow && landing == nullptr) {
+            if (present() == nullptr) {
                 finished = true;
                 return false;
             }
-            Phase& phase = landingNow ? *landing : *phases[current];
+            const bool landingNow = current >= phases.size();
+            Phase& phase = *present();
             if (!started) {
                 plant.setPhaseTag(phase.name());
                 phase.start(state.nowUs);
@@ -140,7 +151,7 @@ FlightOutcome runFlight(Plant& plant, const std::vector<Phase*>& phases, Phase* 
 
     if (!finished) {
         outcome.kind = FlightOutcome::Kind::Aborted;
-        outcome.phase = current < phases.size() ? phases[current]->name() : (landing != nullptr ? landing->name() : "");
+        outcome.phase = nameOf(present());
         outcome.message = plant.stopped() ? "interrupted" : "plant channel failed";
         outcome.landed = false;
     }

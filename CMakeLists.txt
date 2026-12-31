@@ -17,6 +17,7 @@ add_executable(calibrate
     main.cpp
     Experiment.cpp
     flight/FlightRunner.cpp
+    flight/CrashGuard.cpp
     flight/VisionGuard.cpp
     phases/AcquireHover.cpp
     phases/ClimbToHeight.cpp
@@ -32,6 +33,8 @@ add_executable(calibrate
     experiments/hover_trim/HoverTrim.cpp
     experiments/hover_trim/HoldProbe.cpp
     experiments/tilt_step/TiltStep.cpp
+    experiments/tilt_swing/StickSwing.cpp
+    experiments/tilt_swing/TiltSwing.cpp
     experiments/tilt_step/StickHold.cpp
     experiments/moves/MovesReport.cpp
     experiments/moves/PlaceHold.cpp

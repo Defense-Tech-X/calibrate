@@ -8,7 +8,7 @@
 // From the ground straight to a target height: climb at uClimb until the model's coast reaches the
 // target, then follow that coast on the hold law. At u_eq the model loses speed at kV, so from
 // height h and speed v it coasts v / kV further up, and a drone on its way there keeps
-// v = kV * (target - h).
+// v = kV * (target - h). All the way it stays over the place it took off from.
 class ClimbToHeight : public Takeoff {
 public:
     ClimbToHeight(uint16_t uClimb, double kV, double targetPx) : uClimb_(uClimb), kV_(kV), targetPx_(targetPx) {}

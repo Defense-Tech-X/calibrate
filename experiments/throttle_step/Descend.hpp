@@ -4,14 +4,16 @@
 
 #include <cstdint>
 
-// Brings the drone down without a model: holds the throttle it was seen going down on until the height is down to kTouchdownPx (or kLimitUs passes), then the stick goes down
-// to 0 over kStickDownUs, as a pilot lowers it.
+// Brings the drone down without a model: holds the throttle it was seen going down on until the height
+// is down to kTouchdownPx (or kLimitUs passes), then the stick goes down to 0 over kStickDownUs, as a
+// pilot lowers it.
 class Descend : public Phase {
 public:
     explicit Descend(const StopRamp& stop) : stop_(stop) {}
 
     const char* name() const override { return "descend"; }
     std::string intent() const override;
+    bool bringsToGround() const override { return true; }
     void start(uint64_t nowUs) override;
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override;
 

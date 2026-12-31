@@ -6,7 +6,7 @@
 
 namespace {
 
-// The scene runs out beyond this way from the anchored picture.
+// The scene runs out beyond this way from the takeoff.
 inline constexpr double kPlaceLimitPx = 25.0;
 inline constexpr uint64_t kBlindLimitUs = 500000;
 
@@ -95,7 +95,7 @@ void MoveAndHold::follow(HorizontalAxis axis, double timeS, PlantCommand& comman
     }
     HorizontalCommand& along = command.along(axis);
     along.mode = guidance_ == Guidance::Forecast ? HorizontalCommand::Mode::Forecast : HorizontalCommand::Mode::HoldPlace;
-    along.now = pathAlong(axis).at(timeS);
+    along.soon = pathAlong(axis).at(timeS + dynamics.delayS);
     along.ahead = pathAlong(axis).at(timeS + dynamics.responseS());
 }
 

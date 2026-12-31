@@ -6,6 +6,7 @@
 #include "experiments/moves/PlaceHold.hpp"
 #include "experiments/throttle_step/ThrottleStep.hpp"
 #include "experiments/tilt_step/TiltStep.hpp"
+#include "experiments/tilt_swing/TiltSwing.hpp"
 #include "io/Clock.hpp"
 #include "model/PlantModel.hpp"
 
@@ -32,14 +33,16 @@ void printUsage() {
         "  roll_step      from the start position hold the roll stick right, then as long left; records the way sideways;\n"
         "                 [stick] is how far from the center in counts, %u by default\n"
         "  pitch_step     the same with the pitch stick; records the way ahead\n"
+        "  tilt_swing     hard swings of both sticks, %u counts by default; checks the model on large tilts\n"
         "  place_hold     go to places on each side and ahead, then keep the start place a minute; checks the hold\n"
         "  long_hold      keep one point of the air for 5 minutes; checks the hold\n"
         "  blind_move     go to places on each side and ahead on the model's forecast alone; checks the forecast\n",
-        TiltStepExperiment::kDefaultStickOffset);
+        TiltStepExperiment::kDefaultStickOffset,
+        TiltSwingExperiment::kDefaultStickOffset);
 }
 
 bool takesStick(std::string_view name) {
-    return name == "roll_step" || name == "pitch_step";
+    return name == "roll_step" || name == "pitch_step" || name == "tilt_swing";
 }
 
 std::optional<uint16_t> parseStickOffset(std::string_view text) {
@@ -62,6 +65,9 @@ std::unique_ptr<Experiment> makeExperiment(const std::string& name, uint16_t sti
     if (name == "pitch_step") {
         return std::make_unique<TiltStepExperiment>(HorizontalAxis::Forward, stickOffset);
     }
+    if (name == "tilt_swing") {
+        return std::make_unique<TiltSwingExperiment>(stickOffset);
+    }
     if (name == "place_hold") {
         return std::make_unique<PlaceHoldExperiment>();
     }
@@ -81,8 +87,9 @@ std::unique_ptr<Experiment> makeExperiment(const std::string& name, uint16_t sti
 int main(int argc, char** argv) {
     const std::string name = argc > 1 ? argv[1] : "";
     const bool stickGiven = argc == 3 && takesStick(name);
-    const std::optional<uint16_t> stickOffset =
-        stickGiven ? parseStickOffset(argv[2]) : TiltStepExperiment::kDefaultStickOffset;
+    const uint16_t usualOffset =
+        name == "tilt_swing" ? TiltSwingExperiment::kDefaultStickOffset : TiltStepExperiment::kDefaultStickOffset;
+    const std::optional<uint16_t> stickOffset = stickGiven ? parseStickOffset(argv[2]) : usualOffset;
     auto experiment = stickOffset && (argc == 2 || stickGiven) ? makeExperiment(name, *stickOffset) : nullptr;
     if (!experiment) {
         printUsage();

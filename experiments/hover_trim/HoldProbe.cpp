@@ -1,5 +1,7 @@
 #include "experiments/hover_trim/HoldProbe.hpp"
 
+#include "phases/StayOver.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -38,6 +40,7 @@ std::string HoldProbe::intent() const {
 PhaseStatus HoldProbe::tick(const PlantState& state, PlantCommand& command) {
     command.vertical.mode = VerticalCommand::Mode::HoldHeight;
     command.vertical.hRefPx = report_.targetPx;
+    stayOverTakeoff(state, command);
     sample(state);
     if (elapsedUs(state) < kHoldUs) {
         return PhaseStatus::Running;

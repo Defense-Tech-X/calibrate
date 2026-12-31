@@ -1,5 +1,7 @@
 #include "phases/Land.hpp"
 
+#include "phases/StayOver.hpp"
+
 #include <algorithm>
 #include <limits>
 
@@ -62,6 +64,9 @@ PhaseStatus Land::tick(const PlantState& state, PlantCommand& command) {
     }
     const PhaseStatus status = windDownStartUs_ ? windDown(state) : descend(state);
     writeCommand(command);
+    if (!windDownStartUs_) {
+        stayWhereStarted(state, command);
+    }
     return status;
 }
 
@@ -139,6 +144,16 @@ void Land::writeCommand(PlantCommand& command) const {
     }
     command.vertical.mode = VerticalCommand::Mode::Throttle;
     command.vertical.throttle = throttle_;
+}
+
+// On the ground a tilt would turn the drone over, so once it touches down its sticks are neutral.
+void Land::stayWhereStarted(const PlantState& state, PlantCommand& command) {
+    if (!place_ && state.motion != nullptr && state.motion->valid) {
+        place_ = GroundPlace{ state.motion->of(MotionChannel::Sideways), state.motion->of(MotionChannel::Forward) };
+    }
+    if (place_) {
+        stayOver(state, place_->sidewaysPx, place_->forwardPx, command);
+    }
 }
 
 PhaseStatus Land::cutThrottle() {

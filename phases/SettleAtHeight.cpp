@@ -1,5 +1,7 @@
 #include "phases/SettleAtHeight.hpp"
 
+#include "phases/StayOver.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -26,6 +28,7 @@ std::string SettleAtHeight::intent() const {
 }
 
 PhaseStatus SettleAtHeight::tick(const PlantState& state, PlantCommand& command) {
+    stayOverTakeoff(state, command);
     follow(state, command);
     if (state.verticalUpdated && state.vertical->heightValid) {
         smoothHeight(*state.vertical);
@@ -43,8 +46,8 @@ PhaseStatus SettleAtHeight::tick(const PlantState& state, PlantCommand& command)
             state.stick.throttle));
         return PhaseStatus::Done;
     }
-    if (elapsedUs(state) >= kLimitUs) {
-        return fail(phaseText("the height did not settle at %.1f px within %.0f s", targetPx_, kLimitUs / 1.0e6));
+    if (arrivalUs_ != 0 && state.nowUs - arrivalUs_ >= kLimitUs) {
+        return fail(phaseText("the height did not settle within %.0f s after h_ref had reached %.1f px", kLimitUs / 1.0e6, targetPx_));
     }
     return PhaseStatus::Running;
 }

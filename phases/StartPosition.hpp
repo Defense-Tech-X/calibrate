@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-// Precondition "start position": the drone hangs steadily at kHeightPx and all motion channels are
-// measured from there. Every experiment that starts in the air takes it from "grounded" with a
-// takeoff of its choice and these phases, and goes on holding kHeightPx.
+// Precondition "start position": the drone hangs steadily at kHeightPx over the place it took off
+// from; its places are measured from there. Every experiment that starts in the air takes it from
+// "grounded" with a takeoff of its choice and these phases, and goes on holding kHeightPx.
 struct StartPosition {
     // Above the ground cushion (~3 px) with room for an overshoot, below the usual coast height (~15 px).
     static constexpr double kHeightPx = 8.0;
@@ -26,6 +26,9 @@ struct StartPosition {
         }
         if (!(model.vertical().kU > 0.0) || !(model.vertical().kV > 0.0) || !(model.vertical().kH > 0.0)) {
             return "vertical.kU, kV and kH required on the active model";
+        }
+        if (!model.along(HorizontalAxis::Sideways).known() || !model.along(HorizontalAxis::Forward).known()) {
+            return "the coefficients of both horizontal axes are required on the active model";
         }
         return {};
     }

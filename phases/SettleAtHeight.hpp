@@ -19,7 +19,7 @@ struct SettleReport {
 };
 
 // From the height the takeoff ended at the reference travels to the target at a fixed speed, then the
-// model's hold law keeps it there. Done once the smoothed height has stayed in the band long enough.
+// model's hold law keeps it there, over the place of the takeoff. Done once the smoothed height has stayed in the band long enough.
 class SettleAtHeight : public Phase {
 public:
     SettleAtHeight(const Takeoff& takeoff, double targetPx) : takeoff_(takeoff), targetPx_(targetPx) {}

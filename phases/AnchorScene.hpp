@@ -2,13 +2,13 @@
 
 #include "flight/Phase.hpp"
 #include "io/TrackingRequest.hpp"
+#include "phases/StayOver.hpp"
 
 #include <cstdint>
 #include <exception>
 
 // The picture the drone hovers at becomes the reference: vision places its points against it, and
-// the plant measures the drone's motion from it on all channels. The commands of the phase before
-// stay in force meanwhile.
+// the plant keeps the depths it has learnt by then. The drone holds its place and height meanwhile.
 class AnchorScene : public Phase {
 public:
     AnchorScene(Plant& plant, double heightPx) : plant_(plant), heightPx_(heightPx) {}
@@ -16,12 +16,13 @@ public:
     const char* name() const override { return "anchor_scene"; }
 
     std::string intent() const override {
-        return "the current picture becomes the reference of vision's points and of all motion channels";
+        return "the current picture becomes the reference of vision's points, the depths learnt on the takeoff stay";
     }
 
     PhaseStatus tick(const PlantState& state, PlantCommand& command) override {
         command.vertical.mode = VerticalCommand::Mode::HoldHeight;
         command.vertical.hRefPx = heightPx_;
+        stayOverTakeoff(state, command);
         if (!sent_) {
             try {
                 request_.send();

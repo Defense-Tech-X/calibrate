@@ -31,6 +31,8 @@ public:
     virtual std::string intent() const = 0;
     virtual void start(uint64_t nowUs) { startUs_ = nowUs; }
     virtual PhaseStatus tick(const PlantState& state, PlantCommand& command) = 0;
+    // The drone meets the ground in this phase, sometimes hard enough to nod: that is not a crash.
+    virtual bool bringsToGround() const { return false; }
     const std::string& failure() const { return failure_; }
     std::vector<std::string> takeNotes() { return std::exchange(notes_, {}); }
 

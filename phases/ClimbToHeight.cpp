@@ -1,5 +1,7 @@
 #include "phases/ClimbToHeight.hpp"
 
+#include "phases/StayOver.hpp"
+
 namespace {
 
 inline constexpr uint64_t kClimbLimitUs = 30000000;
@@ -17,6 +19,7 @@ std::string ClimbToHeight::intent() const {
 }
 
 PhaseStatus ClimbToHeight::tick(const PlantState& state, PlantCommand& command) {
+    stayOverTakeoff(state, command);
     if (!hRefPx_) {
         if (!coastReachesTarget(state)) {
             command.vertical.mode = VerticalCommand::Mode::Throttle;
