@@ -1,6 +1,6 @@
 # calibrate
 
-Flies experiments that check the plant model against the drone and records the flights for the offline analysis. **It only reads the model** (`plant\models\active.json`): coefficients come from `analysis\model_check.py` and `analysis\horizontal_check.py` over accepted flights and are written into the file by hand. The policy and the plan are in `D:\projects\bpla\ROADMAP.md`.
+Flies experiments that check the plant model against the drone and records the flights for the offline analysis. **It only reads the model** (`plant\models\active.json`): coefficients come from `analysis\model_check.py` and `analysis\horizontal_check.py` over accepted flights and are written into the file by hand. The method is in `README.md` of the project, the plan in `ROADMAP.md`, the flights so far in `sessions\FLIGHTS.md`.
 
 The vertical channel, sideways motion on the roll stick and forward motion on the pitch stick are covered. Yaw stays neutral.
 
@@ -37,6 +37,17 @@ The same way: `roll_step`, `pitch_step`, `blind_move`, `long_hold`, `tilt_swing`
 ```
 
 Exit code 0: the flight went through all its phases; 2: it did not; 1: it did not start. Whether the hypothesis held is in the report, not in the exit code.
+
+## The simulator
+
+VelociDrone, a window of 1280×800 on the second monitor (1920×1080), track `492 - level 01 pylons`. `vision/vision-settings` holds the place of the window's client area: measure it again when the window has moved.
+
+- **A new race:** Abort, Start, wait until RACE TIME runs, check MODE = Angle and WIND SPEED in the HUD, then run `calibrate`. Nothing may cover the window during the flight.
+- **Wind:** MENU, CHANGE TRACK, WIND SETTINGS, then FLY at the current track and Start. Flights for the model need a wind of 0. Direction 180 blows from the left, 90 from behind, 225 from ahead on the left. Strength 30 reads as 8-35 in gusts of WIND SPEED in the air and about a sixth of it on the ground.
+- **WIND SPEED 0 although a wind is set:** the race has not taken it. Abort, MENU, CHANGE TRACK, FLY at the current track, BACK, Start.
+- **The drone** (Quad settings, readable only while no race runs): camera 35° up, field of view 109°, 518 g, motors 2050KV, props 51366.
+- **After a restart of `vision-host` restart `vision-client` too,** or no point cloud arrives (`vision/README.md`).
+- **No video through `observer` in flights for the model:** the clouds then came only 25-28 times a second.
 
 ## Experiments
 
@@ -78,7 +89,7 @@ A session `sessions\<id>` holds:
 
 - `journal.bin`: the whole flight and the model it started on (see `plant/README.md`); read it with `replay` and `analysis\describe.py`, never in an LLM;
 - `experiment.json`: the outcome, the hypothesis and what the flight showed;
-- `telemetry.jsonl`: the old log, until S11.
+- `telemetry.jsonl`: the old log, to be removed (`ROADMAP.md`, «Долги»).
 
 Before the recording is analysed, the person who watched the flight says whether it is **accepted** for the model fit: nothing but the model's sticks moved the drone. A snag, a collision, wind, late estimates, a mode other than Angle or a lost scene rules it out, even when the outcome is `completed`.
 
